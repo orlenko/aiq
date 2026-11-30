@@ -731,6 +731,12 @@ scrolls to and highlights its matching message when located. Search covers
 the loaded messages; paging reads another bounded window. Escape closes a
 peek. Cmd+Shift+M toggles Markdown symbols within the mod.
 
+**Follow** in an open conversation works like `aiq convo --follow`: while
+the aiq tab is in view, it rereads the newest messages every few seconds,
+less often once the conversation goes quiet, and moves to the newest
+message when anything changed. Paging to earlier or later messages turns
+it off.
+
 Go to terminal checks the running terminal afresh before focusing it or
 opening Herdr's terminal peek. **Current workspace terminal** appears for
 an earlier conversation or a live workspace terminal created before
