@@ -709,7 +709,7 @@ const (
 // anything else would be a silent downgrade.
 func (s *Supervisor) tierSkips(l state.Lease, provider string) bool {
 	want := ArgsTier(l.Provider, splitArgs(l.Args))
-	return provider != l.Provider && want >= 0 && !tier.Has(provider, want)
+	return want >= 0 && !tier.Has(provider, want)
 }
 
 // silentLauncher says whether a launched session has reported no turn yet.
@@ -1229,7 +1229,7 @@ func upgradeModel(provider string, args []string) []string {
 }
 
 // currentModel is tier.Current, with an Antigravity effort suffix carried
-// over to the replacement (claude-opus-5-5-medium → gemini-4-argon-medium).
+// over to the replacement (gemini-4-argon-medium → gemini-4-neon-medium).
 func currentModel(provider, model string) string {
 	if provider == "agy" {
 		base := agy.BaseModel(model)
@@ -1335,7 +1335,7 @@ func portableArgs(from string, args []string) (bypass bool, model, effort int) {
 	name := ""
 	defer func() {
 		// Antigravity spells the level as the model name's suffix
-		// (gemini-3.8-flash-low); an explicit --effort wins.
+		// (gemini-4-neon-xhigh); an explicit --effort wins.
 		if from == "agy" && effort == 0 && name != "" && agy.BaseModel(name) != name {
 			effort = tier.EffortOf(from, strings.TrimPrefix(name, agy.BaseModel(name)+"-"))
 		}

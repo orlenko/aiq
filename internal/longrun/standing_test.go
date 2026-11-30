@@ -673,7 +673,7 @@ func TestPassedOver(t *testing.T) {
 // A provider the search skips for the session's tier is named as such.
 func TestReasonsNameATierSkip(t *testing.T) {
 	h := newHoldPool(t, false, false)
-	l := h.lease(t, func(l *state.Lease) { l.Args, l.Fallback = "--model gpt-6-astra", "codex,agy" })
+	l := h.lease(t, func(l *state.Lease) { l.Args, l.Fallback = "--model gpt-6-luna", "codex,agy" })
 	if got := strings.Join(h.s.nowhere(l, time.Now()).reasons, "|"); got != "codex: no other account|agy: no model of this session's tier" {
 		t.Fatalf("reasons = %q", got)
 	}

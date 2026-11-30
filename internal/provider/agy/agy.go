@@ -162,7 +162,7 @@ func DefaultModel(geminiDir string) string {
 // effortSuffixes are the reasoning levels the CLI bakes into its Gemini
 // model names (gemini-3.8-flash-high); --effort conflicts with a model that
 // already carries one.
-var effortSuffixes = []string{"-low", "-medium", "-high"}
+var effortSuffixes = []string{"-low", "-medium", "-high", "-xhigh"}
 
 // BaseModel strips the effort suffix from a model name.
 func BaseModel(model string) string {
@@ -193,6 +193,9 @@ func ModelArgs(model, level string) []string {
 	base := BaseModel(model)
 	if strings.Contains(base, "-pro") && level == "medium" {
 		level = "high" // the pro models come in low and high only
+	}
+	if level == "xhigh" && base != "gemini-4-neon" && base != "gemini-4-hydrogen" {
+		level = "high"
 	}
 	return []string{"--model", base + "-" + level}
 }

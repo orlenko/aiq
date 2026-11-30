@@ -55,6 +55,9 @@ func TestModelArgs(t *testing.T) {
 		{"gemini-3.8-flash-medium", "low", "--model gemini-3.8-flash-low"},
 		{"gemini-3.1-pro-high", "medium", "--model gemini-3.1-pro-high"},
 		{"gemini-3.1-pro-high", "low", "--model gemini-3.1-pro-low"},
+		{"gemini-4-neon-xhigh", "medium", "--model gemini-4-neon-medium"},
+		{"gemini-4-hydrogen-high", "xhigh", "--model gemini-4-hydrogen-xhigh"},
+		{"gemini-4-carbon-high", "xhigh", "--model gemini-4-carbon-high"},
 		{"claude-opus-4-6-thinking", "high", "--model claude-opus-4-6-thinking"},
 		{"gpt-oss-120b-medium", "", "--model gpt-oss-120b-medium"},
 	}
