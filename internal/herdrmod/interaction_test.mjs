@@ -196,3 +196,27 @@ test('Follow rereads the newest window, one read at a time, until paging leaves 
   view.render(cx);view.conversation.followError='busy';view.render(cx);view.ui.label=label;
   assert.ok(labels.some(t=>t.startsWith('Following · checked ')));assert.ok(labels.includes('Updates unavailable · showing the last loaded messages'));
 });
+
+test('Follow keeps loaded messages when a read fails, retries, and updates skipped-record notices',async()=>{
+  const {cx,view}=setup([row(1)]);view.visible=()=>true;
+  const id='00000004-0000-4000-8000-000000000000',msg=n=>({key:`m${n}-0-${'c'.repeat(16)}`,role:'user',text:'t',at_ms:n});
+  const window={messages:[msg(0)],cursor:{before:'',after:''}};let fail=true,omitted=undefined,reads=0;
+  view.bridge={read:async()=>{reads++;if(fail)throw {code:'unavailable'};return {data:structuredClone(window),...(omitted?{omitted}:{})};}};
+  const session={kind:'session',host,machine:null,provider:'claude',id};
+  // Opening fails; Follow retries it, and the error clears once a read succeeds.
+  view.openConversation(session,cx);await cx.drain();assert.equal(view.conversation.error,'unavailable');
+  fail=false;view.toggleFollow(cx);await cx.drain();
+  assert.equal(view.conversation.error,undefined);assert.equal(view.conversation.value.messages.length,1);
+  // Turning Follow on again when the read fails keeps what was loaded, and tries again later.
+  view.toggleFollow(cx);fail=true;view.toggleFollow(cx);await cx.drain();
+  assert.equal(view.follow,true);assert.equal(view.conversation.value.messages.length,1);assert.equal(view.conversation.followError,'unavailable');
+  // Refresh conversation while following takes the same path.
+  let refresh=null;const button=view.ui.button;
+  view.ui.button=(bid,text,click,...rest)=>{if(bid==='refresh')refresh=click;return button(bid,text,click,...rest);};
+  view.toolbar(cx);view.ui.button=button;
+  refresh({},cx);await cx.drain();assert.equal(view.conversation.value.messages.length,1);
+  fail=false;view.conversation.followDue=0;view.followTick(cx);await cx.drain();assert.equal(view.conversation.followError,null);
+  // A skipped record shows even when the shown messages did not change.
+  const before=reads;omitted={records:2};view.conversation.followDue=0;view.followTick(cx);await cx.drain();
+  assert.equal(reads,before+1);assert.equal(view.conversation.omissions,'2 transcript records skipped by the record size limit');
+});

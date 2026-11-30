@@ -178,17 +178,19 @@ export default class AIQ extends View {
   // and a slow machine or a quiet conversation is read less often.
   followTick(cx) {
     const c=this.conversation;
-    if(!this.follow||!c?.value||c.loading||c.reading||checking()||!this.visible()||Date.now()<(c.followDue??0))return;
+    // A conversation that failed to open is retried too; its error clears on success.
+    if(!this.follow||!c||!c.value&&!c.error||c.loading||c.reading||checking()||!this.visible()||Date.now()<(c.followDue??0))return;
     const row=c.row,started=Date.now();c.reading=true;
     cx.spawn(async cx=>{
       try{
         const e=await this.bridge.read(row.machine,"conversation",{provider:row.provider,id:row.id,host:row.host,...(row.readChain?{chain:true}:{})},()=>this.conversation===c&&this.follow);
         if(this.conversation!==c||!this.follow)return;
         if(!sameWindow(c.value,e.data)){
-          c.value=e.data;c.omissions=omissionNotice(e);c.changedAt=Date.now();
+          c.value=e.data;c.changedAt=Date.now();
           this.scroll.scroll_to_item(Math.max(0,e.data.messages.length-1));
         }
-        c.followError=null;c.checkedAt=Date.now();
+        // Skipped records can change while the shown messages do not.
+        c.omissions=omissionNotice(e);c.error=undefined;c.followError=null;c.checkedAt=Date.now();
       }catch(e){if(this.conversation===c&&e.code!=="superseded")c.followError=e.code??"unavailable";}
       finally{
         const now=Date.now(),base=now-(c.changedAt??0)<60000?3000:10000;
@@ -197,10 +199,16 @@ export default class AIQ extends View {
       cx.notify();
     });
   }
+  // followNow reads the newest window at once. It keeps the loaded messages if the
+  // read fails, and following tries again later.
+  followNow(cx) {
+    const c=this.conversation;if(!c)return;
+    if(c.value)this.scroll.scroll_to_item(Math.max(0,c.value.messages.length-1));
+    c.followDue=0;this.followTick(cx);cx.notify();
+  }
   toggleFollow(cx) {
     this.follow=!this.follow;
-    // Turning it on goes to the newest messages at once.
-    if(this.follow&&this.conversation)this.openConversation(this.conversation.row,cx);else cx.notify();
+    if(this.follow)this.followNow(cx);else cx.notify();
   }
   focusTerminal(row,cx) {
     if(checking() || this.busy)return;
@@ -262,7 +270,7 @@ export default class AIQ extends View {
       div().flex_1(),
       this.appearancePicker(),
       this.ui.button("marks",this.marks?"Markdown symbols ✓":"Markdown symbols",(_e,cx)=>{this.marks=!this.marks;cx.notify();},this.marks),
-      this.ui.button("refresh",this.conversation?"Refresh conversation":"Refresh",(_e,cx)=>this.conversation?this.openConversation(this.conversation.row,cx,this.conversation.row.readChain||this.follow?{}:{at:this.conversation.value?.messages.find(m=>m.anchor)?.at_ms||this.conversation.value?.messages[0]?.at_ms}):this.refresh(cx))
+      this.ui.button("refresh",this.conversation?"Refresh conversation":"Refresh",(_e,cx)=>this.conversation&&this.follow?this.followNow(cx):this.conversation?this.openConversation(this.conversation.row,cx,this.conversation.row.readChain?{}:{at:this.conversation.value?.messages.find(m=>m.anchor)?.at_ms||this.conversation.value?.messages[0]?.at_ms}):this.refresh(cx))
     ]);
   }
   render(cx) {
