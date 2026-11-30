@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel, InputState, Popover, ScrollHandle, VirtualListScrollHandle, v_virtual_list, Scrollbar, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { exec, hc, machines, panes, focused, run, checking, nextCommand } from "herdr";
 import { Bridge, matchesTarget } from "./protocol.js";
-import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaRenewals, collapseChains, sessionDivider } from "./state.js";
+import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaRenewals, collapseChains, sessionDivider, sameWindow, clockTime } from "./state.js";
 import { appearances, createUI, loadAppearance, saveAppearance, makeProse } from "./ui.js";
 
 // Each card has four 20px lines, three 4px gaps, 24px of padding and a border.
@@ -16,7 +16,7 @@ export default class AIQ extends View {
     this.ui = createUI(() => this.appearance);
     this.prose = makeProse(this.ui.colors);
     this.bridge=new Bridge(exec);this.sources=new Map();this.selection=new Selection();
-    this.tab="asks";this.machine="all";this.section="pending";this.query="";this.marks=false;this.hasAsks=false;this.liveOnly=false;this.workers=false;this.splitChains=false;this.tablePage=0;
+    this.tab="asks";this.machine="all";this.section="pending";this.query="";this.marks=false;this.hasAsks=false;this.liveOnly=false;this.workers=false;this.splitChains=false;this.tablePage=0;this.follow=false;
     this.detail=null;this.context=null;this.conversation=null;this.busy=false;this.notice="";this.undo=[];this.sort="updated_ms";this.desc=true;this.size={width:1200,height:800};
     this.scroll=ScrollHandle.new();this.contextScroll=ScrollHandle.new();this.handle=cx.focus_handle();
     this.gridScroll=VirtualListScrollHandle.new();this.groupsScroll=VirtualListScrollHandle.new();this.gridFocus=cx.focus_handle();this.gridHeight=400;this.gridWidth=800;this.groupsHeight=400;this.groupsWidth=320;this.tableSelected=null;
@@ -29,6 +29,7 @@ export default class AIQ extends View {
       cx.timer.every(30000,cx=>{if(this.visible() && !this.busy && this.tab==="asks")this.refresh(cx);});
       cx.timer.every(60000,cx=>{if(this.visible() && !this.busy && this.tab==="quotas")this.refresh(cx);});
       cx.timer.every(1000,cx=>{if(this.tab==="quotas" && this.visible())cx.notify();});
+      cx.timer.every(1000,cx=>this.followTick(cx));
       cx.spawn(async cx=>{for(;;){const command=await nextCommand();if(command==="activate"){
         const pane=panes().find(p=>p.mod==="aiq");if(pane)run("pane.focus",{pane:pane.pane});this.handle.focus();cx.notify();
       }else if(command==="focus"){this.handle.focus();}}});
@@ -168,9 +169,46 @@ export default class AIQ extends View {
     cx.spawn(async cx=>{try{
       const e=await this.bridge.read(row.machine,"conversation",{provider:row.provider,id:row.id,host:row.host,...(row.readChain?{chain:true}:{}),...options},()=>this.conversation?.token===token);
       if(this.conversation?.token!==token)return;
-      this.conversation={loading:false,value:e.data,row,omissions:omissionNotice(e)};
+      this.conversation={loading:false,value:e.data,row,omissions:omissionNotice(e),changedAt:Date.now(),followDue:Date.now()+3000};
       const index=e.data.messages.findIndex(m=>m.anchor);this.scroll.scroll_to_item(index>=0?index:Math.max(0,e.data.messages.length-1));
     }catch(e){if(this.conversation?.token!==token)return;this.conversation={loading:false,error:e.code??"unavailable",row};}cx.notify();});
+  }
+  // Follow rereads the newest window of the open conversation, as aiq convo --follow
+  // does, and moves to the newest message when anything changed. One read at a time,
+  // and a slow machine or a quiet conversation is read less often.
+  followTick(cx) {
+    const c=this.conversation;
+    // A conversation that failed to open is retried too; its error clears on success.
+    if(!this.follow||!c||!c.value&&!c.error||c.loading||c.reading||checking()||!this.visible()||Date.now()<(c.followDue??0))return;
+    const row=c.row,started=Date.now();c.reading=true;
+    cx.spawn(async cx=>{
+      try{
+        const e=await this.bridge.read(row.machine,"conversation",{provider:row.provider,id:row.id,host:row.host,...(row.readChain?{chain:true}:{})},()=>this.conversation===c&&this.follow);
+        if(this.conversation!==c||!this.follow)return;
+        if(!sameWindow(c.value,e.data)){
+          c.value=e.data;c.changedAt=Date.now();
+          this.scroll.scroll_to_item(Math.max(0,e.data.messages.length-1));
+        }
+        // Skipped records can change while the shown messages do not.
+        c.omissions=omissionNotice(e);c.error=undefined;c.followError=null;c.checkedAt=Date.now();
+      }catch(e){if(this.conversation===c&&e.code!=="superseded")c.followError=e.code??"unavailable";}
+      finally{
+        const now=Date.now(),base=now-(c.changedAt??0)<60000?3000:10000;
+        c.reading=false;c.followDue=now+Math.max(base,2*(now-started));
+      }
+      cx.notify();
+    });
+  }
+  // followNow reads the newest window at once. It keeps the loaded messages if the
+  // read fails, and following tries again later.
+  followNow(cx) {
+    const c=this.conversation;if(!c)return;
+    if(c.value)this.scroll.scroll_to_item(Math.max(0,c.value.messages.length-1));
+    c.followDue=0;this.followTick(cx);cx.notify();
+  }
+  toggleFollow(cx) {
+    this.follow=!this.follow;
+    if(this.follow)this.followNow(cx);else cx.notify();
   }
   focusTerminal(row,cx) {
     if(checking() || this.busy)return;
@@ -232,7 +270,7 @@ export default class AIQ extends View {
       div().flex_1(),
       this.appearancePicker(),
       this.ui.button("marks",this.marks?"Markdown symbols ✓":"Markdown symbols",(_e,cx)=>{this.marks=!this.marks;cx.notify();},this.marks),
-      this.ui.button("refresh",this.conversation?"Refresh conversation":"Refresh",(_e,cx)=>this.conversation?this.openConversation(this.conversation.row,cx,this.conversation.row.readChain?{}:{at:this.conversation.value?.messages.find(m=>m.anchor)?.at_ms||this.conversation.value?.messages[0]?.at_ms}):this.refresh(cx))
+      this.ui.button("refresh",this.conversation?"Refresh conversation":"Refresh",(_e,cx)=>this.conversation&&this.follow?this.followNow(cx):this.conversation?this.openConversation(this.conversation.row,cx,this.conversation.row.readChain?{}:{at:this.conversation.value?.messages.find(m=>m.anchor)?.at_ms||this.conversation.value?.messages[0]?.at_ms}):this.refresh(cx))
     ]);
   }
   render(cx) {
@@ -356,17 +394,22 @@ export default class AIQ extends View {
     }));
   }
   pageControls(data,row,cx,context=false) {
+    // Paging leaves the newest window, so it stops following.
+    const page=(cx,options)=>{this.follow=false;this.openConversation(row,cx,options);};
     return h_flex().px(24).py(12).gap(8).children([
-      this.ui.button("earlier","Earlier messages",(_e,cx)=>this.openConversation(row,cx,{before:data.cursor.before}),false,!data.cursor?.before),
-      this.ui.button("later","Later messages",(_e,cx)=>this.openConversation(row,cx,{after:data.cursor.after}),false,!data.cursor?.after),
-      ...(context?[this.ui.button("full","Full conversation",(_e,cx)=>this.openConversation(row,cx,data.messages?.some(m=>m.anchor)?{anchor:data.messages.find(m=>m.anchor).key}:{at:data.placement?.anchor_ms}))]:[])
+      this.ui.button("earlier","Earlier messages",(_e,cx)=>page(cx,{before:data.cursor.before}),false,!data.cursor?.before),
+      this.ui.button("later","Later messages",(_e,cx)=>page(cx,{after:data.cursor.after}),false,!data.cursor?.after),
+      ...(context?[this.ui.button("full","Full conversation",(_e,cx)=>page(cx,data.messages?.some(m=>m.anchor)?{anchor:data.messages.find(m=>m.anchor).key}:{at:data.placement?.anchor_ms}))]:[])
     ]);
   }
   conversationView(cx) {
     const c=this.conversation;
     return v_flex().h(Math.max(300,this.size.height-150)).flex_1().min_h(0).children([
       h_flex().px(24).py(14).gap(12).items_center().children([
-        this.ui.button("back","← Back",(_e,cx)=>{this.conversation=null;cx.notify();}),this.ui.label(c.row.name||c.row.cwd||c.row.id),div().flex_1(),this.ui.input(this.search).w(300)
+        this.ui.button("back","← Back",(_e,cx)=>{this.conversation=null;cx.notify();}),this.ui.label(c.row.name||c.row.cwd||c.row.id),div().flex_1(),
+        ...(this.follow&&c.value?[this.ui.label(c.followError?"Updates unavailable · showing the last loaded messages":c.checkedAt?"Following · checked "+clockTime(c.checkedAt):"Following",true)]:[]),
+        this.ui.button("follow",this.follow?"Following ✓":"Follow",(_e,cx)=>this.toggleFollow(cx),this.follow),
+        this.ui.input(this.search).w(300)
       ]),
       c.omissions?div().px(24).child(this.ui.warning(c.omissions)):null,
       c.loading?this.ui.panel("conversation-loading").child("Loading conversation…"):c.error?this.ui.panel("conversation-error").child(errorText(c.error)):this.messageList(c.value,this.scroll,"conversation"),

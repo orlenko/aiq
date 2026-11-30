@@ -17,6 +17,14 @@ export function collapseChains(rows) {
 export function sessionDivider(s,k,n) {
   return [`Session ${k+1} of ${n}`,s.provider,"session "+s.conversation_id.slice(0,8),...(s.started_ms?["started "+localTime(s.started_ms)]:[]),...(s.available?[]:["transcript not available"])].join(" · ");
 }
+// sameWindow tells whether a followed conversation reread shows nothing new: the same
+// messages, each with the same text, and the same sessions readable.
+export function sameWindow(a,b) {
+  if(!a||!b||a.messages.length!==b.messages.length||(a.cursor?.before??"")!==(b.cursor?.before??"")||(a.sessions?.length??0)!==(b.sessions?.length??0))return false;
+  return a.messages.every((m,i)=>{const n=b.messages[i];return m.key===n.key&&m.text===n.text&&!!m.truncated===!!n.truncated;})&&
+    (a.sessions??[]).every((s,i)=>s.available===b.sessions[i].available);
+}
+export function clockTime(ms) { const d=new Date(ms),pad=n=>String(n).padStart(2,"0"); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
 export function localTime(ms) { if(!ms) return "Unknown"; const d=new Date(ms),pad=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 const minute = 60;
 const hour = 60 * minute;

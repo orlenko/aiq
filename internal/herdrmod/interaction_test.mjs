@@ -150,3 +150,73 @@ test('a collapsed chain reads the whole chain and marks where each session begin
   const single=view.messageList({messages:[{key:'m0-0-'+'a'.repeat(16),role:'user',text:'t',at_ms:1}]},view.scroll,'conversation');
   assert.equal(single.handlers.children.length,1);
 });
+
+test('Follow rereads the newest window, one read at a time, until paging leaves it',async()=>{
+  const {cx,view}=setup([row(1)]);view.visible=()=>true;
+  const id='00000003-0000-4000-8000-000000000000',msg=(n,text='t')=>({key:`m${n}-0-${'b'.repeat(16)}`,role:n%2?'assistant':'user',text,at_ms:n});
+  let window={messages:[msg(0),msg(1,'partial')],cursor:{before:'',after:''}},pending=null;const seen=[];
+  view.bridge={read:(_machine,kind,options,keepGoing)=>{seen.push({kind,options,keepGoing});return pending?pending.promise:Promise.resolve({data:structuredClone(window)});}};
+  const session={kind:'session',host,machine:null,provider:'codex',id};
+  view.openConversation(session,cx);await cx.drain();
+  view.conversation.followDue=0;view.followTick(cx);await cx.drain();
+  assert.equal(seen.length,1,'no reads while Follow is off');
+  view.toggleFollow(cx);await cx.drain();
+  assert.equal(view.follow,true);assert.equal(seen.length,2);assert.equal(seen[1].options.at,undefined,'Follow starts at the newest window');
+  // Not due yet: the open just read it.
+  view.followTick(cx);await cx.drain();assert.equal(seen.length,2);
+  // Nothing new: the window stays, and the check is recorded.
+  let shown=view.conversation.value;view.conversation.followDue=0;view.followTick(cx);await cx.drain();
+  assert.equal(seen.length,3);assert.equal(view.conversation.value,shown);assert.ok(view.conversation.checkedAt);
+  assert.ok(view.conversation.followDue>=Date.now()+2000);
+  // A reply that grew and a new prompt both show, and the view moves to the newest.
+  window={messages:[msg(0),msg(1,'partial, now longer'),msg(2)],cursor:{before:'',after:''}};
+  view.conversation.followDue=0;view.followTick(cx);await cx.drain();
+  assert.equal(view.conversation.value.messages[1].text,'partial, now longer');assert.equal(view.scroll.last,2);
+  // One read at a time.
+  let resolve;pending={promise:new Promise(r=>{resolve=r;})};
+  view.conversation.followDue=0;view.followTick(cx);view.followTick(cx);assert.equal(seen.length,5);
+  // A failed read keeps the last messages and says so.
+  pending=null;resolve(Promise.reject({code:'unavailable'}));await cx.drain();
+  assert.equal(view.conversation.followError,'unavailable');assert.equal(view.conversation.value.messages.length,3);
+  // A reply for a conversation that is no longer open is dropped.
+  pending={promise:new Promise(r=>{resolve=r;})};view.conversation.followDue=0;view.followTick(cx);
+  const stale=view.conversation;view.conversation={...stale};assert.equal(seen.at(-1).keepGoing(),false);
+  resolve({data:{messages:[msg(9)],cursor:{}}});await cx.drain();assert.equal(view.conversation.value.messages.length,3);
+  pending=null;
+  // Paging back stops following.
+  let earlier=null;const button=view.ui.button;
+  view.ui.button=(bid,text,click,...rest)=>{if(bid==='earlier')earlier=click;return button(bid,text,click,...rest);};
+  view.pageControls({messages:[],cursor:{before:'m0-0-'+'b'.repeat(16)}},session,cx);view.ui.button=button;
+  earlier({},cx);await cx.drain();assert.equal(view.follow,false);
+  const reads=seen.length;view.conversation.followDue=0;view.followTick(cx);await cx.drain();assert.equal(seen.length,reads);
+  // A chain is followed as a chain.
+  view.toggleFollow(cx);await cx.drain();view.openConversation({...session,readChain:true},cx);await cx.drain();
+  view.conversation.followDue=0;view.followTick(cx);await cx.drain();assert.equal(seen.at(-1).options.chain,true);
+  const labels=[],label=view.ui.label;view.ui.label=(text,...rest)=>{labels.push(String(text));return label(text,...rest);};
+  view.render(cx);view.conversation.followError='busy';view.render(cx);view.ui.label=label;
+  assert.ok(labels.some(t=>t.startsWith('Following · checked ')));assert.ok(labels.includes('Updates unavailable · showing the last loaded messages'));
+});
+
+test('Follow keeps loaded messages when a read fails, retries, and updates skipped-record notices',async()=>{
+  const {cx,view}=setup([row(1)]);view.visible=()=>true;
+  const id='00000004-0000-4000-8000-000000000000',msg=n=>({key:`m${n}-0-${'c'.repeat(16)}`,role:'user',text:'t',at_ms:n});
+  const window={messages:[msg(0)],cursor:{before:'',after:''}};let fail=true,omitted=undefined,reads=0;
+  view.bridge={read:async()=>{reads++;if(fail)throw {code:'unavailable'};return {data:structuredClone(window),...(omitted?{omitted}:{})};}};
+  const session={kind:'session',host,machine:null,provider:'claude',id};
+  // Opening fails; Follow retries it, and the error clears once a read succeeds.
+  view.openConversation(session,cx);await cx.drain();assert.equal(view.conversation.error,'unavailable');
+  fail=false;view.toggleFollow(cx);await cx.drain();
+  assert.equal(view.conversation.error,undefined);assert.equal(view.conversation.value.messages.length,1);
+  // Turning Follow on again when the read fails keeps what was loaded, and tries again later.
+  view.toggleFollow(cx);fail=true;view.toggleFollow(cx);await cx.drain();
+  assert.equal(view.follow,true);assert.equal(view.conversation.value.messages.length,1);assert.equal(view.conversation.followError,'unavailable');
+  // Refresh conversation while following takes the same path.
+  let refresh=null;const button=view.ui.button;
+  view.ui.button=(bid,text,click,...rest)=>{if(bid==='refresh')refresh=click;return button(bid,text,click,...rest);};
+  view.toolbar(cx);view.ui.button=button;
+  refresh({},cx);await cx.drain();assert.equal(view.conversation.value.messages.length,1);
+  fail=false;view.conversation.followDue=0;view.followTick(cx);await cx.drain();assert.equal(view.conversation.followError,null);
+  // A skipped record shows even when the shown messages did not change.
+  const before=reads;omitted={records:2};view.conversation.followDue=0;view.followTick(cx);await cx.drain();
+  assert.equal(reads,before+1);assert.equal(view.conversation.omissions,'2 transcript records skipped by the record size limit');
+});
