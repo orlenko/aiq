@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,8 +109,13 @@ exec sleep 90
 		}
 		return strings.TrimSpace(string(out))
 	}
-	sentinelPane := run("tmux", "-f", "/dev/null", "new-session", "-dP", "-F", "#{pane_id}", "-s", "sentinel", "exec sleep 90")
-	defer run("tmux", "kill-server")
+	socketParent := filepath.Join(socketDir, fmt.Sprintf("tmux-%d", os.Getuid()))
+	if err := os.Mkdir(socketParent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(socketParent, "default")
+	sentinelPane := run("tmux", "-S", socket, "-f", "/dev/null", "new-session", "-dP", "-F", "#{pane_id}", "-s", "sentinel", "exec sleep 90")
+	defer run("tmux", "-S", socket, "kill-server")
 	sentinel := func() string {
 		return run("tmux", "display-message", "-pt", sentinelPane, "#{pane_id}:#{pane_pid}:#{pane_dead}")
 	}
