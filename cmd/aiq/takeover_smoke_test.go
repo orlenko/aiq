@@ -25,7 +25,7 @@ import (
 func TestNamedTmuxTakeover(t *testing.T) {
 	root := t.TempDir()
 	aiq := filepath.Join(root, "aiq")
-	if out, err := testenv.GoCommand("build", "-o", aiq, ".").CombinedOutput(); err != nil {
+	if out, err := testenv.GoCommand("build", "-buildvcs=false", "-o", aiq, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build aiq: %v: %s", err, out)
 	}
 	tmuxBin, err := exec.LookPath("tmux")
