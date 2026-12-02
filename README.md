@@ -419,6 +419,9 @@ aiq run auto -p "fix the test" # may now land on agy/main when it has the most t
 aiq long agy                   # supervised like the others; moves to Claude or Codex when dry
 ```
 
+Run `aiq account models agy/main` to check which AIQ tier defaults are in the
+registered account's catalog. This diagnostic does not start a model turn.
+
 **Quota polls use the read-only usage command.** With agy 1.1.11 or newer,
 `agy -p "/usage" --output-format json` returns the quota buckets
 (`gemini-5h`, `gemini-weekly`, `3p-*` for third-party models, and the separate

@@ -80,6 +80,7 @@ Pool:
   aiq account authorize claude/<name>      (re)mint the quota poll grant
   aiq account authorize codex/<name>       accept the account the home is logged in as
   aiq account poll [<provider>/<name>...]  poll now
+  aiq account models agy/<name>      check aiq's tier models against this account's catalog
   aiq account label <provider>/<name> <text>
   aiq account order [<provider>/<name>...]  display order (per provider column)
   aiq account rename <provider>/<name> <new-name> [--keep-home]
