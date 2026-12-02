@@ -363,12 +363,13 @@ func rebuildNote(l state.Lease, now time.Time) (string, []string, error) {
 	}
 	fmt.Fprintf(&b, "%sLong text is cut where it says `[…N more bytes]`. For git, run it yourself. The transcript's path above only says where this came from: it is not redacted, and aiq does not ask you to read it. If this note and the places your takeover prompt names do not show the task, say exactly what is missing rather than guessing. If %s may hide a limit on the task, say that too.\n", leftOut, hidden)
 
-	if t, ok := firstTyped(sess.Turns); ok {
+	first := firstTyped(sess.Turns)
+	if first != nil {
 		hedge := ""
 		if fromTakeover {
 			hedge = takeoverHedge + archivePointer(earlier) + "\n\n"
 		}
-		fmt.Fprintf(&b, "\n## Recorded as first typed in this session (%s)\n\n%s%s\n", stamp(t.Started), hedge, quoted(cut(t.Prompt, capPrompt)))
+		fmt.Fprintf(&b, "\n## Recorded as first typed in this session (%s)\n\n%s%s\n", stamp(first.Started), hedge, quoted(cut(first.Prompt, capPrompt)))
 	} else if st, ok := firstSteer(sess.Turns); ok {
 		// The person only typed while a turn ran. That can change the task, so this note
 		// stays in a chain and keeps its link to the note before it. A later steer can
@@ -386,8 +387,8 @@ func rebuildNote(l state.Lease, now time.Time) (string, []string, error) {
 		turns = turns[len(turns)-noteTurns:]
 	}
 	b.WriteString("\n## The last turns, oldest first\n")
-	for _, t := range turns {
-		writeTurn(&b, t)
+	for i := range turns {
+		writeTurn(&b, turns[i], &turns[i] == first)
 	}
 	if call, out, ok := lastToolCall(l.Provider, l.Transcript); ok {
 		fmt.Fprintf(&b, "\n## The last tool call\n\n%s\n", quoted(cut(call, capToolText)))
@@ -433,13 +434,14 @@ func parseTranscript(provider, path string) (*transcript.Session, error) {
 }
 
 // firstTyped is the session's first prompt the person typed.
-func firstTyped(turns []transcript.Turn) (transcript.Turn, bool) {
-	for _, t := range turns {
+func firstTyped(turns []transcript.Turn) *transcript.Turn {
+	for i := range turns {
+		t := &turns[i]
 		if t.Source == transcript.Human && strings.TrimSpace(t.Prompt) != "" {
-			return t, true
+			return t
 		}
 	}
-	return transcript.Turn{}, false
+	return nil
 }
 
 // firstSteer is the first thing recorded as typed while a turn ran.
@@ -454,9 +456,11 @@ func firstSteer(turns []transcript.Turn) (string, bool) {
 	return "", false
 }
 
-func writeTurn(b *strings.Builder, t transcript.Turn) {
+func writeTurn(b *strings.Builder, t transcript.Turn, quotedAbove bool) {
 	who := map[transcript.Source]string{transcript.Human: "recorded as typed", transcript.Aiq: "recorded as from aiq", transcript.Peer: "recorded as from a peer session", transcript.Notice: "recorded as from a notifier"}[t.Source]
-	if t.PromptSkipped {
+	if quotedAbove {
+		fmt.Fprintf(b, "\n### %s · %s (quoted above)\n\n", stamp(t.Started), who)
+	} else if t.PromptSkipped {
 		// aiq's words, not the transcript's: no quote.
 		fmt.Fprintf(b, "\n### %s · %s\n\n(%s)\n\n", stamp(t.Started), who, transcript.SkippedNote())
 	} else {
