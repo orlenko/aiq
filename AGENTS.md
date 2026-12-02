@@ -72,7 +72,8 @@ stores unless the owner allows it.
 
 **Tests.** While working, run `go test` on the touched packages, and
 `python3 -m unittest discover -s tests` when the change touches `install-or-update.sh`
-or `tests/`; CI does not run that one. The full suite is CI on the final head: gofmt,
+or `tests/`; CI does not run that one. Packages using `testenv.Main` set up their own
+temporary homes, aiq data and tmux socket when you run `go test`. The full suite is CI on the final head: gofmt,
 `go vet`, the Windows build, and `go test ./...` on Ubuntu and macOS. Run `-race` and the
 existing fuzz targets only for B changes in concurrent, redaction or parsing code.
 
@@ -84,9 +85,9 @@ the final head. Run them as `internal/testenv` isolates tests: `HOME`, `AIQ_DATA
 launchd, systemd, the login keychain or the running daemon.
 
 - `install-or-update.sh --no-pull --no-daemon` from a login shell (2-5 min).
-- `aiq long` on the temporary tmux server, using invented accounts and a fake provider:
-  start a named session, force a takeover, check that the name holds and that only that
-  server's panes changed (5-10 min).
+- On macOS or Linux with tmux, run `go test -tags takeoversmoke -run '^TestNamedTmuxTakeover$' -count=1 ./cmd/aiq`.
+  It starts a named session with a fake provider on a private tmux server, forces a
+  takeover and checks the session name, successor lease and unrelated pane.
 - Fixture tests in `go test`, seconds each: a forced takeover of a named session keeps
   its name; a `security` stub that reports a locked keychain does not make an account
   read as logged out. If one is missing, the next B change in that code adds it.
