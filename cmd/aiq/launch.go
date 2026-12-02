@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"github.com/orlenko/aiq/internal/config"
 	"os"
@@ -240,8 +241,12 @@ func launcherCommand(name string, l config.Launcher, bin string, args, env []str
 // the `aiq __launch` trampoline, so the chain logic applies to children too
 // (workers, probes, logins) and not only to exec'd interactive sessions.
 func providerCommand(provider string, args []string, env []string) *exec.Cmd {
+	return providerCommandContext(context.Background(), provider, args, env)
+}
+
+func providerCommandContext(ctx context.Context, provider string, args []string, env []string) *exec.Cmd {
 	self, _ := os.Executable()
-	cmd := exec.Command(self, append([]string{"__launch", provider, "--"}, args...)...)
+	cmd := exec.CommandContext(ctx, self, append([]string{"__launch", provider, "--"}, args...)...)
 	cmd.Env = proc.SanitizeEnv(env, chainVar, binaryVar, launcherVar)
 	return cmd
 }

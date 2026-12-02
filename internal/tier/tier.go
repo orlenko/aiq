@@ -18,10 +18,8 @@ package tier
 var Models = map[string][4]string{
 	"claude": {"fable", "opus", "sonnet", "haiku"},
 	"codex":  {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"},
-	// Antigravity's own Gemini Argon is its strongest choice, ahead of the
-	// Claude models it resells; it has nothing of the frontier class. Sonnet
-	// is a "3p" model.
-	"agy": {"", "gemini-4-argon-high", "claude-sonnet-5-5-high", "gemini-3.8-flash-high"},
+	// Match Gemini models available outside Enterprise. Sonnet is a "3p" model.
+	"agy": {"", "gemini-4-neon-high", "claude-sonnet-5-5-high", "gemini-4-hydrogen-high"},
 	// Copilot offers no model newer than these.
 	"copilot": {"gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
 }
@@ -37,7 +35,12 @@ var Legacy = map[string]map[string]int{
 		"gpt-5.6-terra": 2,
 		"gpt-5.6-luna":  3,
 	},
-	"agy": {"claude-opus-4-6-thinking": 2, "claude-opus-5-5": 1},
+	"agy": {
+		"claude-opus-4-6-thinking": 2,
+		"claude-opus-5-5":          1,
+		"gemini-4-argon":           1,
+		"gemini-3.8-flash":         3,
+	},
 }
 
 // DefaultEffort is the effort level (high) aiq asks for when it picks a

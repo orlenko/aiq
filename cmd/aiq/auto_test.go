@@ -120,17 +120,17 @@ func TestModelFlagsExplicitProviders(t *testing.T) {
 	}
 }
 
-// Antigravity's tier 1 is its own Argon, on the account's main windows, so
+// Antigravity's tier 1 is its own Neon, on the account's main windows, so
 // spent "3p" Claude quota binds only tier 2.
 func TestModelFlagsAgyTiers(t *testing.T) {
 	for _, c := range []struct {
 		tier, effort int
 		model, scope string
 	}{
-		{1, 3, "gemini-4-argon-high", ""},
-		{1, 2, "gemini-4-argon-medium", ""},
+		{1, 3, "gemini-4-neon-high", ""},
+		{1, 2, "gemini-4-neon-medium", ""},
 		{2, 3, "claude-sonnet-5-5-high", "3p"},
-		{3, 3, "gemini-3.8-flash-high", ""},
+		{3, 3, "gemini-4-hydrogen-high", ""},
 	} {
 		n := c.tier
 		f, err := modelFlags("agy", runFlags{modelTier: &n, effort: c.effort})
@@ -147,8 +147,8 @@ func TestModelFlagsAgyTiers(t *testing.T) {
 }
 
 // An explicit tier replaces the scope of the provider's default model: with
-// Antigravity set up for a Claude default and its "3p" quota spent, Argon and
-// Flash still launch, while Sonnet and the default itself are refused.
+// Antigravity set up for a Claude default and its "3p" quota spent, Neon and
+// Hydrogen still launch, while Sonnet and the default itself are refused.
 func TestExplicitAgyTierOverridesDefaultScope(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "aiq")
@@ -160,8 +160,8 @@ func TestExplicitAgyTierOverridesDefaultScope(t *testing.T) {
 		flags []string
 		want  string // the model the fake agy must receive; "" when refused
 	}{
-		{"tier 1", []string{"--model-tier", "1", "--effort", "3"}, "gemini-4-argon-high"},
-		{"tier 3", []string{"--model-tier", "3", "--effort", "3"}, "gemini-3.8-flash-high"},
+		{"tier 1", []string{"--model-tier", "1", "--effort", "3"}, "gemini-4-neon-high"},
+		{"tier 3", []string{"--model-tier", "3", "--effort", "3"}, "gemini-4-hydrogen-high"},
 		{"tier 2", []string{"--model-tier", "2", "--effort", "3"}, ""},
 		{"no tier", nil, ""},
 	} {
