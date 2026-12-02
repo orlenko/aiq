@@ -103,15 +103,14 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		{"codex", "claude", []string{"-m", "gpt-5.6-terra", "--config=model_reasoning_effort=\"low\""}, []string{"--model", "sonnet", "--effort", "low"}},
 		{"claude", "codex", []string{"--", "--model", "opus"}, nil},
 		{"claude", "claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
-		// Antigravity tops out at high, spelled as the model's suffix.
+		// Neon and Hydrogen support xhigh; Carbon tops out at high.
 		{"claude", "agy", []string{"--dangerously-skip-permissions", "--model", "opus", "--effort", "max"},
-			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-argon-high"}},
-		{"claude", "agy", []string{"--model", "opus", "--effort", "low"}, []string{"--model", "gemini-4-argon-low"}},
-		{"claude", "agy", []string{"--model", "sonnet", "--effort", "low"}, []string{"--model", "claude-sonnet-5-5-low"}},
-		{"claude", "agy", []string{"--model", "haiku", "--effort", "low"}, []string{"--model", "gemini-3.8-flash-low"}},
-		// Antigravity has no tier-0 model: the model is dropped (a takeover
-		// never picks it for such a session; see successorAbove).
-		{"claude", "agy", []string{"--model", "fable", "--effort", "low"}, []string{"--effort", "low"}},
+			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-neon-xhigh"}},
+		{"claude", "agy", []string{"--model", "opus", "--effort", "low"}, []string{"--model", "gemini-4-neon-low"}},
+		{"claude", "agy", []string{"--model", "sonnet", "--effort", "low"}, []string{"--model", "gemini-4-hydrogen-low"}},
+		{"claude", "agy", []string{"--model", "fable", "--effort", "xhigh"}, []string{"--model", "gemini-4-carbon-high"}},
+		// The successor search skips agy when it needs a tier-3 model.
+		{"claude", "agy", []string{"--model", "haiku", "--effort", "low"}, []string{"--effort", "low"}},
 		{"claude", "agy", []string{"--effort", "medium"}, []string{"--effort", "medium"}},
 		{"agy", "codex", []string{"--dangerously-skip-permissions", "--model=gemini-3.8-flash-low", "--effort", "low", "--conversation", "abc"},
 			[]string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6-luna", "-c", "model_reasoning_effort=low"}},
@@ -122,9 +121,10 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		{"agy", "claude", []string{"--model", "gemini-3.8-flash-low"}, []string{"--model", "haiku", "--effort", "low"}},
 		{"agy", "codex", []string{"--model", "claude-opus-5-5-medium"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium"}},
 		{"agy", "codex", []string{"--model", "gemini-4-argon-medium"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium"}},
+		{"agy", "codex", []string{"--model", "gemini-4-neon-xhigh"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=xhigh"}},
 		{"codex", "claude", []string{"--model", "gpt-5.6-sol"}, []string{"--model", "opus", "--effort", "high"}},
 		{"codex", "agy", []string{"--yolo", "-m", "gpt-5.6-terra", "-c", "model_reasoning_effort=xhigh"},
-			[]string{"--dangerously-skip-permissions", "--model", "claude-sonnet-5-5-high"}},
+			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-hydrogen-xhigh"}},
 		{"claude", "copilot", []string{"--model", "fable", "--effort", "xhigh"}, []string{"--model", "gpt-6-astra", "--effort", "xhigh"}},
 		{"copilot", "claude", []string{"--model", "gpt-5.6-sol", "--effort", "max"}, []string{"--model", "opus", "--effort", "max"}},
 	}
@@ -284,12 +284,12 @@ func TestReplayUpgradesLegacyModels(t *testing.T) {
 		{"codex", []string{"--model=gpt-6.1-terra"}, []string{"--model=gpt-6.1-terra"}},
 		// Copilot's table still names these, so they stay.
 		{"copilot", []string{"--model", "gpt-6-astra"}, []string{"--model", "gpt-6-astra"}},
-		{"agy", []string{"--model", "claude-opus-4-6-thinking"}, []string{"--model", "claude-sonnet-5-5-high"}},
+		{"agy", []string{"--model", "claude-opus-4-6-thinking"}, []string{"--model", "gemini-4-hydrogen-high"}},
 		// Claude Opus left Antigravity's tier 1; the session keeps its level.
-		{"agy", []string{"--model", "claude-opus-5-5-high"}, []string{"--model", "gemini-4-argon-high"}},
-		{"agy", []string{"--model=claude-opus-5-5-medium"}, []string{"--model=gemini-4-argon-medium"}},
-		{"agy", []string{"--model", "gemini-4-argon-low"}, []string{"--model", "gemini-4-argon-low"}},
-		{"agy", []string{"--model", "claude-sonnet-5-5-medium"}, []string{"--model", "claude-sonnet-5-5-medium"}},
+		{"agy", []string{"--model", "claude-opus-5-5-high"}, []string{"--model", "gemini-4-neon-high"}},
+		{"agy", []string{"--model=claude-opus-5-5-medium"}, []string{"--model=gemini-4-neon-medium"}},
+		{"agy", []string{"--model", "gemini-4-argon-low"}, []string{"--model", "gemini-4-neon-low"}},
+		{"agy", []string{"--model", "claude-sonnet-5-5-medium"}, []string{"--model", "gemini-4-hydrogen-medium"}},
 		{"claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
 	} {
 		if got := replayArgs(c.provider, c.in); strings.Join(got, " ") != strings.Join(c.want, " ") {
@@ -301,11 +301,13 @@ func TestReplayUpgradesLegacyModels(t *testing.T) {
 func TestSuccessorKeepsTheTier(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	for _, tc := range []struct {
-		model, want string
+		provider, model, want string
 	}{
-		{"fable", "codex/target"},       // Antigravity has no tier 0
-		{"opus", "agy/target"},          // but it has a tier 1
-		{"claude-opus-5", "agy/target"}, // not a tier model: no constraint
+		{"claude", "fable", "agy/target"},
+		{"claude", "opus", "agy/target"},
+		{"claude", "haiku", "codex/target"},
+		{"claude", "claude-opus-5", "agy/target"},
+		{"agy", "gemini-3.8-flash-low", "codex/target"},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
@@ -313,21 +315,17 @@ func TestSuccessorKeepsTheTier(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			for _, provider := range []string{"claude", "agy", "codex"} {
-				name := "target"
-				if provider == "claude" {
-					name = "source"
-				}
-				id := provider + "/" + name
-				if err := st.AddAccount(state.Account{ID: id, Provider: provider, Name: name, Enabled: true, Native: true}); err != nil {
+			source := tc.provider + "/source"
+			if err := st.AddAccount(state.Account{ID: source, Provider: tc.provider, Name: "source", Enabled: true, Native: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, provider := range []string{"agy", "codex"} {
+				id := provider + "/target"
+				if err := st.AddAccount(state.Account{ID: id, Provider: provider, Name: "target", Enabled: true, Native: true}); err != nil {
 					t.Fatal(err)
 				}
-				used := 10.0
-				if provider == "claude" {
-					used = 100
-				}
 				if err := st.ReplaceWindows(id, "test", []state.Window{{Key: "weekly", Label: "Weekly", Kind: state.KindWeekly,
-					UsedPct: used, ResetsAt: now.Add(time.Hour).Unix(), ObservedAt: now.Unix()}}); err != nil {
+					UsedPct: 10, ResetsAt: now.Add(time.Hour).Unix(), ObservedAt: now.Unix()}}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -338,7 +336,7 @@ func TestSuccessorKeepsTheTier(t *testing.T) {
 			cfg.Selection.LastResort = nil // tier matching alone, in fallback order
 			s := &Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}}
 			args, _ := json.Marshal([]string{"--model", tc.model})
-			got, err := s.successor(state.Lease{AccountID: "claude/source", Provider: "claude", Fallback: "claude,agy,codex", Args: string(args)}, now)
+			got, err := s.successor(state.Lease{AccountID: source, Provider: tc.provider, Fallback: "agy,codex", Args: string(args)}, now)
 			if err != nil || got.ID != tc.want {
 				t.Fatalf("got %q, %v; want %s", got.ID, err, tc.want)
 			}

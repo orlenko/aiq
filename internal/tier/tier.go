@@ -13,15 +13,13 @@ package tier
 // Claude's aliases follow the newest model of each family (Fable 5.1, Opus
 // 5.5, Sonnet 5.5, Haiku 5.5 as of 2026-10-10). The others name versions,
 // checked that day against `codex`'s model list, `agy models` and
-// `copilot help config` (Codex again on 2026-11-17); update them when a
-// newer model of a class ships.
+// `copilot help config` (Codex again on 2026-11-17, Antigravity's CLI
+// catalog on 2026-11-30). Update them when a newer model of a class ships.
 var Models = map[string][4]string{
 	"claude": {"fable", "opus", "sonnet", "haiku"},
 	"codex":  {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"},
-	// Antigravity's own Gemini Argon is its strongest choice, ahead of the
-	// Claude models it resells; it has nothing of the frontier class. Sonnet
-	// is a "3p" model.
-	"agy": {"", "gemini-4-argon-high", "claude-sonnet-5-5-high", "gemini-3.8-flash-high"},
+	// Antigravity retires 3.8 Flash without offering Flash-Lite in the CLI.
+	"agy": {"gemini-4-carbon-high", "gemini-4-neon-high", "gemini-4-hydrogen-high", ""},
 	// Copilot offers no model newer than these.
 	"copilot": {"gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
 }
@@ -37,7 +35,10 @@ var Legacy = map[string]map[string]int{
 		"gpt-5.6-terra": 2,
 		"gpt-5.6-luna":  3,
 	},
-	"agy": {"claude-opus-4-6-thinking": 2, "claude-opus-5-5": 1},
+	"agy": {
+		"claude-opus-4-6-thinking": 2, "claude-opus-5-5": 1, "claude-sonnet-5-5": 2,
+		"gemini-4-argon": 1, "gemini-3.8-flash": 3,
+	},
 }
 
 // DefaultEffort is the effort level (high) aiq asks for when it picks a
@@ -45,21 +46,21 @@ var Legacy = map[string]map[string]int{
 const DefaultEffort = 3
 
 // Scopes are the quota-scope names of the tiers, where they differ from the
-// model name. Antigravity's Gemini models draw on the account's main
-// windows (no scope); its Claude model draws on the "3p" windows.
+// model name. Antigravity's tier models all draw on the account's main
+// windows (no scope).
 var Scopes = map[string][4]string{
 	"claude":  Models["claude"],
 	"codex":   {"astra", "sol", "terra", "luna"},
-	"agy":     {"", "", "3p", ""},
+	"agy":     {},
 	"copilot": Models["copilot"],
 }
 
 // Efforts lists effort levels 1 to 6 as each provider spells them. The
-// Antigravity CLI knows three; the upper levels all map to its highest.
+// upper levels map to xhigh in Antigravity, subject to model support.
 var Efforts = map[string][6]string{
 	"claude":  {"low", "medium", "high", "xhigh", "max", "ultracode"},
 	"codex":   {"low", "medium", "high", "xhigh", "max", "ultra"},
-	"agy":     {"low", "medium", "high", "high", "high", "high"},
+	"agy":     {"low", "medium", "high", "xhigh", "xhigh", "xhigh"},
 	"copilot": {"low", "medium", "high", "xhigh", "max", "max"},
 }
 

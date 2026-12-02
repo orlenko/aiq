@@ -52,7 +52,10 @@ func TestAutoArguments(t *testing.T) {
 					want = []string{"--model", tier.Models[provider][tr], "--effort", level, "--yolo", "-p", r.prompt}
 				case "agy":
 					if effort > 3 {
-						level = "high"
+						level = "xhigh"
+						if tr == 0 {
+							level = "high"
+						}
 					}
 					// The level is the model name's suffix.
 					model := strings.TrimSuffix(tier.Models[provider][tr], "-high") + "-" + level
@@ -120,17 +123,17 @@ func TestModelFlagsExplicitProviders(t *testing.T) {
 	}
 }
 
-// Antigravity's tier 1 is its own Argon, on the account's main windows, so
-// spent "3p" Claude quota binds only tier 2.
 func TestModelFlagsAgyTiers(t *testing.T) {
 	for _, c := range []struct {
 		tier, effort int
-		model, scope string
+		model        string
 	}{
-		{1, 3, "gemini-4-argon-high", ""},
-		{1, 2, "gemini-4-argon-medium", ""},
-		{2, 3, "claude-sonnet-5-5-high", "3p"},
-		{3, 3, "gemini-3.8-flash-high", ""},
+		{0, 2, "gemini-4-carbon-medium"},
+		{0, 4, "gemini-4-carbon-high"},
+		{1, 3, "gemini-4-neon-high"},
+		{1, 4, "gemini-4-neon-xhigh"},
+		{2, 3, "gemini-4-hydrogen-high"},
+		{2, 6, "gemini-4-hydrogen-xhigh"},
 	} {
 		n := c.tier
 		f, err := modelFlags("agy", runFlags{modelTier: &n, effort: c.effort})
@@ -140,15 +143,19 @@ func TestModelFlagsAgyTiers(t *testing.T) {
 		if got := strings.Join(f.rest, " "); got != "--model "+c.model {
 			t.Errorf("tier %d effort %d: args %q, want --model %s", c.tier, c.effort, got, c.model)
 		}
-		if f.modelScope != c.scope {
-			t.Errorf("tier %d: scope %q, want %q", c.tier, f.modelScope, c.scope)
+		if f.modelScope != "" {
+			t.Errorf("tier %d: scope %q, want shared quota", c.tier, f.modelScope)
 		}
+	}
+	n := 3
+	if _, err := modelFlags("agy", runFlags{modelTier: &n}); err == nil {
+		t.Error("accepted unsupported Antigravity tier 3")
 	}
 }
 
 // An explicit tier replaces the scope of the provider's default model: with
-// Antigravity set up for a Claude default and its "3p" quota spent, Argon and
-// Flash still launch, while Sonnet and the default itself are refused.
+// Antigravity set up for a Claude default and its "3p" quota spent, the
+// Gemini tiers still launch and the default is refused.
 func TestExplicitAgyTierOverridesDefaultScope(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "aiq")
@@ -160,9 +167,9 @@ func TestExplicitAgyTierOverridesDefaultScope(t *testing.T) {
 		flags []string
 		want  string // the model the fake agy must receive; "" when refused
 	}{
-		{"tier 1", []string{"--model-tier", "1", "--effort", "3"}, "gemini-4-argon-high"},
-		{"tier 3", []string{"--model-tier", "3", "--effort", "3"}, "gemini-3.8-flash-high"},
-		{"tier 2", []string{"--model-tier", "2", "--effort", "3"}, ""},
+		{"tier 0", []string{"--model-tier", "0", "--effort", "3"}, "gemini-4-carbon-high"},
+		{"tier 1", []string{"--model-tier", "1", "--effort", "3"}, "gemini-4-neon-high"},
+		{"tier 2", []string{"--model-tier", "2", "--effort", "3"}, "gemini-4-hydrogen-high"},
 		{"no tier", nil, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
