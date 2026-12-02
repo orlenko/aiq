@@ -105,10 +105,10 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		{"claude", "claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
 		// Antigravity tops out at high, spelled as the model's suffix.
 		{"claude", "agy", []string{"--dangerously-skip-permissions", "--model", "opus", "--effort", "max"},
-			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-neon-high"}},
-		{"claude", "agy", []string{"--model", "opus", "--effort", "low"}, []string{"--model", "gemini-4-neon-low"}},
+			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-argon-high"}},
+		{"claude", "agy", []string{"--model", "opus", "--effort", "low"}, []string{"--model", "gemini-4-argon-low"}},
 		{"claude", "agy", []string{"--model", "sonnet", "--effort", "low"}, []string{"--model", "claude-sonnet-5-5-low"}},
-		{"claude", "agy", []string{"--model", "haiku", "--effort", "low"}, []string{"--model", "gemini-4-hydrogen-low"}},
+		{"claude", "agy", []string{"--model", "haiku", "--effort", "low"}, []string{"--model", "gemini-3.8-flash-low"}},
 		// Antigravity has no tier-0 model: the model is dropped (a takeover
 		// never picks it for such a session; see successorAbove).
 		{"claude", "agy", []string{"--model", "fable", "--effort", "low"}, []string{"--effort", "low"}},
@@ -286,11 +286,9 @@ func TestReplayUpgradesLegacyModels(t *testing.T) {
 		{"copilot", []string{"--model", "gpt-6-astra"}, []string{"--model", "gpt-6-astra"}},
 		{"agy", []string{"--model", "claude-opus-4-6-thinking"}, []string{"--model", "claude-sonnet-5-5-high"}},
 		// Claude Opus left Antigravity's tier 1; the session keeps its level.
-		{"agy", []string{"--model", "claude-opus-5-5-high"}, []string{"--model", "gemini-4-neon-high"}},
-		{"agy", []string{"--model", "gemini-4-argon-medium"}, []string{"--model", "gemini-4-neon-medium"}},
-		{"agy", []string{"--model=gemini-3.8-flash-low"}, []string{"--model=gemini-4-hydrogen-low"}},
-		{"agy", []string{"--model=claude-opus-5-5-medium"}, []string{"--model=gemini-4-neon-medium"}},
-		{"agy", []string{"--model", "gemini-4-neon-low"}, []string{"--model", "gemini-4-neon-low"}},
+		{"agy", []string{"--model", "claude-opus-5-5-high"}, []string{"--model", "gemini-4-argon-high"}},
+		{"agy", []string{"--model=claude-opus-5-5-medium"}, []string{"--model=gemini-4-argon-medium"}},
+		{"agy", []string{"--model", "gemini-4-argon-low"}, []string{"--model", "gemini-4-argon-low"}},
 		{"agy", []string{"--model", "claude-sonnet-5-5-medium"}, []string{"--model", "claude-sonnet-5-5-medium"}},
 		{"claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
 	} {

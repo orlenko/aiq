@@ -419,6 +419,9 @@ aiq run auto -p "fix the test" # may now land on agy/main when it has the most t
 aiq long agy                   # supervised like the others; moves to Claude or Codex when dry
 ```
 
+Run `aiq account models agy/main` to check which AIQ tier defaults are in the
+registered account's catalog. This diagnostic does not start a model turn.
+
 **Quota polls use the read-only usage command.** With agy 1.1.11 or newer,
 `agy -p "/usage" --output-format json` returns the quota buckets
 (`gemini-5h`, `gemini-weekly`, `3p-*` for third-party models, and the separate
@@ -909,33 +912,32 @@ requiring `-p`. For a supervised session that moves between accounts, use
 | Tier | Claude | Codex | Antigravity | Copilot |
 | --- | --- | --- | --- | --- |
 | 0 | Fable 5.1 (`fable`) | Astra 6.2 (`gpt-6.2-astra`) | — | Astra (`gpt-6-astra`) |
-| 1 (default for auto) | Opus 5.5 (`opus`) | Sol 6.2 (`gpt-6.2-sol`) | Gemini 4 Neon (`gemini-4-neon-high`) | Sol 5.6 (`gpt-5.6-sol`) |
+| 1 (default for auto) | Opus 5.5 (`opus`) | Sol 6.2 (`gpt-6.2-sol`) | Gemini 4 Argon (`gemini-4-argon-high`) | Sol 5.6 (`gpt-5.6-sol`) |
 | 2 | Sonnet 5.5 (`sonnet`) | Terra 6.1 (`gpt-6.1-terra`) | Claude Sonnet 5.5 (`claude-sonnet-5-5-high`) | Terra (`gpt-5.6-terra`) |
-| 3 | Haiku 5.5 (`haiku`) | Luna 6 (`gpt-6-luna`) | Gemini 4 Hydrogen (`gemini-4-hydrogen-high`) | Luna (`gpt-5.6-luna`) |
+| 3 | Haiku 5.5 (`haiku`) | Luna 6 (`gpt-6-luna`) | Gemini 3.8 Flash (`gemini-3.8-flash-high`) | Luna (`gpt-5.6-luna`) |
 
 A tier is a class of model, the same on every provider, not a provider's own
 ranking of its models. Claude's aliases follow the newest model of each
 family; the other names are versions, current as of 2026-10-10 (Antigravity's
-as of 2026-12-02, Codex's as of 2026-11-17), kept in
+Argon as of 2026-11-01, Codex's as of 2026-11-17), kept in
 `internal/tier/tier.go`. A model the table used to name (`gpt-6.1-sol`,
 `claude-opus-5-5-high`) keeps its tier, and a long
 session started on one is restarted on the tier's current model at its next
 same-provider takeover. Antigravity's Claude Opus stays available with an
-explicit `--model`, but a long session started that way moves to Neon at that
+explicit `--model`, but a long session started that way moves to Argon at that
 takeover.
 Antigravity has no frontier model, so it has no tier 0: `aiq run auto
 --model-tier 0` skips it, `aiq run agy --model-tier 0` is an error, and a long
 session on a tier-0 model never moves to it. Copilot serves the Codex models,
 but no newer than the 5.6 generation below Astra; which of them an account may
 pick depends on its Copilot plan (on a Copilot Free login every named model
-was rejected as not available). Run `aiq account models agy/<name>` to check
-the default tier IDs against a specific Antigravity account's catalog.
+was rejected as not available).
 
 The requested tier stays fixed during retries; aiq never silently downgrades it.
 Model-scoped quota windows bind only the selected model, so an exhausted Fable
 cap does not disqualify an otherwise eligible Opus account. On Antigravity the
-Gemini models share the account's main windows. Claude models there draw on
-separate "3p" windows, which bind only tier 2.
+Gemini models share the account's main windows, including the Argon weekly
+one; Claude models there draw on separate "3p" windows, which bind only tier 2.
 
 | Effort | Claude | Codex | Antigravity | Copilot |
 | --- | --- | --- | --- | --- |
@@ -952,7 +954,7 @@ means `xhigh` plus dynamic workflows, rather than a sixth model reasoning level;
 it requires Claude Code 2.1.203 or later. See the
 [Claude CLI reference](https://code.claude.com/docs/en/cli-reference).
 Model and client support still apply to each setting. Antigravity spells the
-level as the model name's suffix (`gemini-4-hydrogen-low`), so a tier and an
+level as the model name's suffix (`gemini-3.8-flash-low`), so a tier and an
 effort become one `--model`; the Pro models have no medium and take high.
 
 Both shared options also work with an explicit provider, before `--`:

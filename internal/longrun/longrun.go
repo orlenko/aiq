@@ -1229,7 +1229,7 @@ func upgradeModel(provider string, args []string) []string {
 }
 
 // currentModel is tier.Current, with an Antigravity effort suffix carried
-// over to the replacement (gemini-4-argon-medium → gemini-4-neon-medium).
+// over to the replacement (claude-opus-5-5-medium → gemini-4-argon-medium).
 func currentModel(provider, model string) string {
 	if provider == "agy" {
 		base := agy.BaseModel(model)

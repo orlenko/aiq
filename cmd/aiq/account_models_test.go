@@ -11,6 +11,7 @@ import (
 	"github.com/orlenko/aiq/internal/paths"
 	"github.com/orlenko/aiq/internal/state"
 	"github.com/orlenko/aiq/internal/testenv"
+	"github.com/orlenko/aiq/internal/tier"
 )
 
 func TestAccountAgyModels(t *testing.T) {
@@ -30,18 +31,14 @@ func TestAccountAgyModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CATALOG_TEST_HOME", overlay)
+	catalog := filepath.Join(root, "models.tsv")
+	t.Setenv("CATALOG_TEST_FILE", catalog)
 	fake := filepath.Join(root, "fake-agy")
 	script := `#!/bin/sh
 [ "$#" -eq 1 ] && [ "$1" = models ] && [ "$HOME" = "$CATALOG_TEST_HOME" ] || exit 90
 [ -z "${GEMINI_API_KEY+x}" ] && [ -z "${GOOGLE_APPLICATION_CREDENTIALS+x}" ] || exit 91
 printf 'Fetching available models...\n'
-printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
-printf 'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n'
-if [ "${CATALOG_TEST_MISSING:-}" = 1 ]; then
-  printf 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n'
-else
-  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n'
-fi
+cat "$CATALOG_TEST_FILE"
 printf 'unrelated provider output\n' >&2
 `
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
@@ -65,20 +62,36 @@ printf 'unrelated provider output\n' >&2
 	if out, err := testenv.GoCommand("build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
+	var defaults []string
+	for _, model := range tier.Models["agy"] {
+		if model != "" {
+			defaults = append(defaults, model)
+		}
+	}
+	target := defaults[len(defaults)-1]
 	for _, tc := range []struct {
-		name, fixture string
-		missing       bool
+		name    string
+		missing bool
 	}{
-		{name: "available", fixture: "0"},
-		{name: "missing exact ID", fixture: "1", missing: true},
+		{name: "available"},
+		{name: "missing exact ID", missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("CATALOG_TEST_MISSING", tc.fixture)
+			var rows strings.Builder
+			for _, model := range defaults {
+				if tc.missing && model == target {
+					model += "-alternate"
+				}
+				rows.WriteString(model + "\tFixture model\n")
+			}
+			if err := os.WriteFile(catalog, []byte(rows.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
 			out, err := exec.Command(bin, "account", "models", "agy/test").CombinedOutput()
 			if (err != nil) != tc.missing {
 				t.Fatalf("unexpected exit: %v: %s", err, out)
 			}
-			if got := string(out); !strings.Contains(got, "gemini-4-hydrogen-high") ||
+			if got := string(out); !strings.Contains(got, target) ||
 				strings.Contains(got, "unavailable") != tc.missing ||
 				strings.Contains(got, "unrelated provider output") {
 				t.Fatalf("unexpected catalog summary: %s", out)
