@@ -356,7 +356,7 @@ func cmdRun(provider string, args []string) error {
 		var notes []string
 		var err error
 		if auto {
-			acc, notes, err = a.selectAutoAccount(mode, f, tried)
+			acc, notes, err = a.selectAutoAccount(mode, f, tried, false)
 			if err == nil {
 				provider = acc.Provider
 				f.rest = request.args(provider)

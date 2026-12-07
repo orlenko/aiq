@@ -97,7 +97,7 @@ var launcherName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // <name>` resolves built-ins first, so such a launcher could never be
 // reached, and its shim would shadow a real command.
 var reservedNames = map[string]bool{
-	"run": true, "claude": true, "codex": true, "agy": true, "copilot": true, "status": true, "top": true,
+	"run": true, "claude": true, "codex": true, "agy": true, "copilot": true, "status": true, "top": true, "route": true,
 	"account": true, "mark": true, "reset": true, "shim": true, "statusline": true,
 	"daemon": true, "doctor": true, "long": true, "launcher": true, "version": true,
 	"resume": true, "convo": true, "asks": true, "ui": true, "help": true, "__launch": true, "claude-hook": true, "codex-hook": true,
@@ -109,7 +109,7 @@ var reservedNames = map[string]bool{
 // laterReserved became aiq commands after launchers could take them. A config that already
 // has one still loads, so every other command and `aiq launcher remove` keep working; a new
 // registration is refused.
-var laterReserved = map[string]bool{"convo": true, "asks": true, "ui": true}
+var laterReserved = map[string]bool{"convo": true, "asks": true, "ui": true, "route": true}
 
 // ValidLauncherName reports whether name can be registered.
 func ValidLauncherName(name string) error {

@@ -66,6 +66,8 @@ Launch (what the PATH shims call):
   aiq agy    [args...]
 
 Pool:
+  aiq route [--supported claude,codex,agy] [--exclude <provider>/<name>]…
+    Return a JSON route for a native integration, without launching an agent.
   aiq status [--json] [--refresh] [--explain] [--events N]
   aiq top                          live console view
   aiq asks                         what agents asked of you, still open
@@ -259,6 +261,8 @@ func main() {
 		}
 	case "claude", "codex", "agy":
 		err = cmdRun(cmd, append([]string{"--"}, args...))
+	case "route":
+		err = cmdRoute(args)
 	case "status":
 		err = cmdStatus(args)
 	case "leases":
