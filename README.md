@@ -973,6 +973,21 @@ Do not combine a tier with `--model-scope` or a native model override; the tier
 sets both the model and its quota scope. Pass native named effort values after
 `--`, for example `aiq run claude -- --effort high -p "review this"`.
 
+For a native integration, run `aiq route --supported claude,codex,agy` in its
+workspace. The command selects aiq's default auto workhorse and writes one
+versioned JSON object. A successful route contains `version: 1`, `provider`,
+`account` and `model`, with `effort` and `scope` when applicable. The
+supported list intersects the configured auto providers. Add
+`--exclude provider/account` for each account that already refused the turn.
+
+Launch the returned account with
+`aiq run <provider> --mode interactive --account <account> --model-scope <scope> -- <native args>`.
+Use `none` for an absent scope. Apply the returned model and effort using the
+provider's native interface. The Antigravity model already includes its
+effort suffix. Route selection starts no agent and consumes no worker slot.
+It returns stable `error` tokens on failure, including `pool-exhausted` for
+unavailable quota and `login-unavailable` when sign-ins need attention.
+
 ## Recipes
 
 Habits that make the pool disappear from day-to-day work.
