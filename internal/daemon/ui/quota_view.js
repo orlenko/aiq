@@ -51,15 +51,60 @@ export function quotaSpan(from, to) {
   return `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
 }
 
-// A login command for an account id, quoted for a POSIX shell. null when the id
-// is not one aiq could have made (provider/name, no control characters).
-export function quotaLoginCommand(id, provider) {
+// An account command for an account id, quoted for a POSIX shell. null when
+// the id is not one aiq could have made (provider/name, no control characters).
+function quotaAccountCommand(action, id, provider) {
   if (typeof id !== "string" || typeof provider !== "string" || !/^[a-z]+$/.test(provider) ||
       !id.startsWith(`${provider}/`) || id.length > 256 || /[\u0000-\u001f\u007f-\u009f\s]/.test(id)) return null;
   const name = id.slice(provider.length + 1);
   if (name === "" || name.includes("/") || name.startsWith(".") || name.startsWith("-")) return null;
   const quoted = /^[A-Za-z0-9_./@+:=,%-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`;
-  return `aiq account login ${quoted}`;
+  return `aiq account ${action} ${quoted}`;
+}
+
+export function quotaLoginCommand(id, provider) {
+  return quotaAccountCommand("login", id, provider);
+}
+
+export function quotaAuthorizeCommand(id, provider) {
+  if (provider !== "claude" && provider !== "codex") return null;
+  return quotaAccountCommand("authorize", id, provider);
+}
+
+function quotaMismatchNote(a) {
+  const cli = typeof a.login.cliIdentity === "string" ? a.login.cliIdentity.trim() : "";
+  const expected = typeof a.identity === "string" ? a.identity.trim() : "";
+  if (a.provider === "claude") {
+    const why = cli && expected ? `CLI is logged in as ${cli}, but quota poll reads ${expected}.`
+      : cli ? `CLI is logged in as ${cli}, which does not match the quota poll.`
+      : expected ? `CLI login does not match quota poll (${expected}).`
+      : "CLI login does not match the quota poll.";
+    return `${why} Re-login the CLI or re-authorize quota polling.`;
+  }
+  const why = cli && expected ? `CLI is logged in as ${cli}, but account is ${expected}.`
+    : cli ? `CLI is logged in as ${cli}, which does not match this account.`
+    : expected ? `CLI login does not match ${expected}.`
+    : "CLI login does not match this account.";
+  return a.provider === "codex" ? `${why} Re-login the CLI or confirm the CLI identity.` : why;
+}
+
+function duplicateIdentities(accounts) {
+  const groups = new Map();
+  for (const a of accounts) {
+    if (!a.enabled) continue;
+    const identity = typeof a.identity === "string" ? a.identity.trim().toLowerCase() : "";
+    if (!a.id || !a.provider || !identity) continue;
+    const key = `${a.provider}\u001f${identity}`;
+    let list = groups.get(key);
+    if (!list) { list = []; groups.set(key, list); }
+    if (!list.includes(a.id)) list.push(a.id);
+  }
+  const out = new Map();
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    for (const id of ids) out.set(id, ids.filter(other => other !== id));
+  }
+  return out;
 }
 
 function rungText(rung) {
@@ -73,7 +118,7 @@ export function quotaStanding(a) {
   if (!a.enabled) return {kind: "off", text: "disabled"};
   if (!a.login.hasCredential || a.login.cli === "out") return {kind: "bad", text: "no login", login: true};
   if (a.login.cli === "unreadable") return {kind: "bad", text: "login unreadable"};
-  if (a.login.cliMismatch) return {kind: "bad", text: `CLI is ${a.login.cliIdentity || "someone else"}`, login: true};
+  if (a.login.cliMismatch) return {kind: "bad", text: `CLI is ${a.login.cliIdentity || "someone else"}`, login: true, mismatch: true};
   if (a.exhausted) return {kind: "bad", text: "exhausted"};
   if (!a.eligible) return {kind: "warn", text: a.ineligible || "not eligible"};
   const parts = [`#${a.rank}`, a.score === null ? "score unknown" : `${a.score.toFixed(1)}/h`];
@@ -151,13 +196,13 @@ export function createQuotaView(document, options) {
     if (seconds === null || now === null) return "";
     return seconds <= now ? "due" : `in ${quotaSpan(now, seconds)}`;
   }
-  function copy(token, text) {
+  function copy(token, text, label = "login") {
     if (disposed || !mounted || token !== render || copying || !root.isConnected) return;
     const mark = {};
     copying = mark;
     const finish = ok => {
       if (copying === mark) copying = null;
-      if (!disposed && token === render) say(ok ? "Copied the login command" : "Could not copy the login command");
+      if (!disposed && token === render) say(ok ? `Copied the ${label} command` : `Could not copy the ${label} command`);
     };
     try {
       const result = copyText(text);
@@ -166,12 +211,12 @@ export function createQuotaView(document, options) {
       else finish(true);
     } catch { finish(false); }
   }
-  function remedy(id, command, token) {
+  function remedy(id, command, token, label = "login") {
     const wrap = node("p", "nav-quotas-remedy");
     const b = node("button", "nav-quotas-copy", "Copy");
     b.type = "button";
-    b.setAttribute("aria-label", `Copy login command for ${id}`);
-    listen(b, () => copy(token, command), drawn);
+    b.setAttribute("aria-label", `Copy ${label} command for ${id}`);
+    listen(b, () => copy(token, command, label), drawn);
     wrap.append(node("code", "nav-quotas-command", command), b);
     return wrap;
   }
@@ -315,7 +360,7 @@ export function createQuotaView(document, options) {
     }
     return line;
   }
-  function accountCard(a, now, token, machines) {
+  function accountCard(a, now, token, machines, duplicates = []) {
     const card = node("article", "nav-quotas-card");
     const standing = quotaStanding(a);
     card.setAttribute("data-standing", standing.kind);
@@ -326,9 +371,17 @@ export function createQuotaView(document, options) {
     if (a.identity) who.title = a.identity;
     head.append(who, node("span", "nav-quotas-badge", standing.text));
     card.append(head);
+    if (standing.mismatch) card.append(node("p", "nav-quotas-bad nav-quotas-note", quotaMismatchNote(a)));
     if (standing.login) {
       const command = quotaLoginCommand(a.id, a.provider);
-      if (command) card.append(remedy(a.id, command, token));
+      if (command) card.append(remedy(a.id, command, token, "login"));
+      if (standing.mismatch) {
+        const authorize = quotaAuthorizeCommand(a.id, a.provider);
+        if (authorize) card.append(remedy(a.id, authorize, token, "authorize"));
+      }
+    }
+    if (a.enabled && duplicates.length) {
+      card.append(node("p", "nav-quotas-warn nav-quotas-note", `${a.provider === "claude" ? "Same quota account as" : "Same account as"} ${duplicates.join(", ")}.`));
     }
     if (a.login.cli === "unreadable") card.append(node("p", "nav-quotas-bad nav-quotas-note", "The stored login could not be read; see Details."));
     if (a.windows.length) {
@@ -397,12 +450,13 @@ export function createQuotaView(document, options) {
     else {
       const columns = node("div", "nav-quotas-columns");
       columns.style.setProperty("--nav-quota-cols", String(s.providers.length));
+      const duplicates = duplicateIdentities(s.providers.flatMap(p => p.accounts));
       s.providers.forEach((p, i) => {
         const column = node("section", "nav-quotas-column"), h = node("h2", "nav-quotas-provider-heading", p.provider);
         h.id = `nav-quotas-provider-${token}-${i}`;
         column.setAttribute("aria-labelledby", h.id);
         column.append(h);
-        for (const a of p.accounts) column.append(accountCard(a, now, token, machines));
+        for (const a of p.accounts) column.append(accountCard(a, now, token, machines, duplicates.get(a.id) ?? []));
         columns.append(column);
       });
       out.append(columns);

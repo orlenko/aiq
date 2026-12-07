@@ -82,7 +82,28 @@ const cls = (p) => p >= 95 ? 'bad' : p >= 80 ? 'warn' : '';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const shellArg = (s) => /^[A-Za-z0-9_./-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'";
 
-function accountCard(a) {
+function duplicateIdentities(accounts) {
+  const groups = new Map();
+  for (const a of accounts || []) {
+    if (!a || a.enabled === false) continue;
+    const id = typeof a.id === 'string' ? a.id.trim() : '';
+    const provider = typeof a.provider === 'string' ? a.provider.trim() : '';
+    const identity = typeof a.identity === 'string' ? a.identity.trim().toLowerCase() : '';
+    if (!id || !provider || !identity) continue;
+    const key = provider + '\u001f' + identity;
+    if (!groups.has(key)) groups.set(key, []);
+    const list = groups.get(key);
+    if (!list.includes(id)) list.push(id);
+  }
+  const out = new Map();
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    for (const id of ids) out.set(id, ids.filter(other => other !== id));
+  }
+  return out;
+}
+
+function accountCard(a, duplicates = []) {
   const wins = a.windows.map(w => {
     const p = w.used_pct < 0 ? null : Math.round(w.used_pct);
     const label = w.label || w.key;
@@ -98,11 +119,23 @@ function accountCard(a) {
   if (!a.enabled) badge = `<span class="badge off" title="aiq account enable ${esc(a.id)}">disabled</span>`;
   else if (!a.has_credential || a.cli_login === 'out') { badge = `<span class="badge bad" title="${esc(loginCmd)}">no login</span>`; hint = `<div class="hint">${esc(loginCmd)}</div>`; }
   else if (a.cli_login === 'unreadable') { badge = `<span class="badge bad" title="${esc(a.cli_login_problem || '')}">login unreadable</span>`; hint = `<div class="hint">${esc(a.cli_login_problem || '')}</div>`; }
-  else if (a.cli_mismatch) { badge = `<span class="badge bad" title="${esc(a.ineligible || '')}">CLI is ${esc(a.cli_identity)}</span>`; hint = `<div class="hint">${esc(loginCmd)}</div>`; }
+  else if (a.cli_mismatch) {
+    const authorizeCmd = (a.provider === 'claude' || a.provider === 'codex') ? `aiq account authorize ${shellArg(a.id)}` : '';
+    const cli = a.cli_identity || 'another account';
+    const expected = a.identity || (a.provider === 'claude' ? 'the quota poll' : 'this account');
+    const detail = a.provider === 'claude'
+      ? `CLI is ${cli}, quota poll is ${expected}`
+      : `CLI is ${cli}, account is ${expected}`;
+    badge = `<span class="badge bad" title="${esc(a.ineligible || detail)}">CLI is ${esc(a.cli_identity || 'someone else')}</span>`;
+    hint = `<div class="hint">${esc(detail)} — <code>${esc(loginCmd)}</code>${authorizeCmd ? ` or <code>${esc(authorizeCmd)}</code>` : ''}</div>`;
+  }
   else if (a.provider === 'codex' && !a.eligible && a.ineligible === 'authentication required') { badge = '<span class="badge bad">authentication required</span>'; hint = `<div class="hint">Run <code>${esc(loginCmd)}</code> in a terminal.</div>`; }
   else if (a.exhausted) { const m = /until (.+)$/.exec(a.reason || ''); badge = `<span class="badge bad" title="${esc(a.reason || '')}">exhausted${m ? ' · ' + esc(m[1]) : ''}</span>`; }
   else if (!a.eligible) badge = `<span class="badge">${esc(a.ineligible)}</span>`;
   else badge = `<span class="badge ${a.rank === 1 ? 'rank1' : ''}">#${a.rank} · ${a.score.toFixed(1)}/h${a.rung === 1 ? ' · extra usage' : a.rung > 1 ? ' · last resort' : ''}</span>`;
+  if (a.enabled && duplicates && duplicates.length) {
+    hint += `<div class="hint">${esc(a.provider === 'claude' ? 'Same quota account as ' : 'Same account as ')}${esc(duplicates.join(', '))}</div>`;
+  }
   const leases = a.leases.map(l => {
     const target = l.pane || l.pid, workspace = l.workspace || l.cwd;
     const native = typeof l.pane === 'string' && l.pane.startsWith('herdr:');
@@ -187,8 +220,9 @@ async function refresh() {
     const byProvider = {};
     for (const a of view.accounts) (byProvider[a.provider] ||= []).push(a);
     const providers = Object.keys(byProvider).sort();
+    const dupes = duplicateIdentities(view.accounts);
     let html = `<div class="columns" style="--cols:${providers.length || 1}">` +
-      providers.map(p => `<div class="column"><h3>${esc(p)}</h3>${byProvider[p].map(accountCard).join('')}</div>`).join('') +
+      providers.map(p => `<div class="column"><h3>${esc(p)}</h3>${byProvider[p].map(a => accountCard(a, dupes.get(a.id))).join('')}</div>`).join('') +
       '</div>';
     if (!view.accounts.length) html = '<section class="card wide"><div class="empty">no accounts — run <code>aiq account import</code></div></section>';
     html += rankingTable(view) + '<section class="card wide"><h2>events</h2><div class="empty">not shown here: run <code>aiq status --events 50</code></div></section>';

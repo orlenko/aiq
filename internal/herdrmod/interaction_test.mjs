@@ -67,6 +67,44 @@ test('quota TODO refreshes and copies renewal commands across the machine filter
   await cx.drain();
   assert.equal(view.quotaTodo(),null);
 });
+test('quota card and TODO explain CLI-vs-quota mismatch, duplicate identity, and offer both commands',async()=>{
+  const {cx,view}=setup([row(1)]);
+  view.tab='quotas';
+  const claudeSecond={id:'claude/second',provider:'claude',plan:'max',label:'',identity:'third@example.invalid',enabled:true,
+    login:{has_credential:true,cli:'in',cli_identity:'second@example.invalid',cli_mismatch:true},
+    eligible:false,ineligible:'CLI logged in as second@example.invalid, not third@example.invalid',
+    poll_error:'invented HTTP 500',rank:0,score:null,reset_credits:0,windows:[],leases:[]};
+  const claudeThird={id:'claude/third',provider:'claude',plan:'max',label:'',identity:'third@example.invalid',enabled:true,
+    login:{has_credential:true,cli:'in',cli_identity:'third@example.invalid',cli_mismatch:false},
+    eligible:true,ineligible:'',poll_error:'',rank:1,score:2.5,reset_credits:0,windows:[],leases:[]};
+  view.bridge={read:async()=>({data:{accounts:[claudeSecond,claudeThird]}})};
+  view.refresh(cx);
+  await cx.drain();
+
+  const labels=[],label=view.ui.label;
+  view.ui.label=(text,...rest)=>{labels.push(String(text));return label(text,...rest);};
+  view.quotasView();
+  view.ui.label=label;
+  assert.ok(labels.includes('CLI is logged in as second@example.invalid, but quota poll reads third@example.invalid'));
+  assert.ok(labels.includes('Same quota account as claude/third'));
+  assert.ok(labels.includes('Same quota account as claude/second'));
+  assert.ok(labels.includes('Re-login CLI to match quota'));
+  assert.ok(labels.includes('Or re-authorize quota poll'));
+  assert.ok(labels.includes('Latest quota read failed.'),'unrelated poll error still shown alongside mismatch authorize hint');
+  assert.ok(labels.includes('claude/second · CLI is logged in as second@example.invalid, but quota poll reads third@example.invalid (run one)'));
+
+  const copied=[];
+  const todo=view.quotaTodo();
+  const group=todo.handlers.children[1].handlers.children[0];
+  const rows=group.handlers.children.slice(2); // skip machine heading and mismatch summary
+  assert.equal(rows.length,2);
+  for (const r of rows) {
+    r.handlers.children[1].handlers.click({},{
+      write_to_clipboard:text=>copied.push(text),notify(){},timer:{after(){}},
+    });
+  }
+  assert.deepEqual(copied,['aiq account login claude/second','aiq account authorize claude/second']);
+});
 test('dismiss batch stops at uncertainty and never repeats a write',async()=>{
   const a=row(1),b=row(2),c=row(3),{cx,view}=setup([a,b,c]);const actions=[];let rows=[a,b,c];
   view.bridge={action:async(_machine,r)=>{actions.push(r.id);if(r.id==='2')throw {code:'unknown_outcome'};rows=rows.map(x=>x.id===r.id?{...x,state:'dismissed',revision:'2'.repeat(64)}:x);return {data:{id:r.id,state:'dismissed',revision:'2'.repeat(64)}};},read:async()=>asks(rows)};
