@@ -393,7 +393,7 @@ func Rank(p Policy, cands []Candidate) []Ranked {
 		if r.Eligible && p.Mode == state.ModeWorker {
 			if p.MaxWorkers > 0 && c.WorkerLeases >= p.MaxWorkers {
 				r.Eligible, r.Reason = false, fmt.Sprintf("at worker cap (%d)", p.MaxWorkers)
-			} else if rem := weeklyRemaining(c.Windows, p.ModelScope); rem >= 0 && rem <= p.WeeklyReservePct && c.ResetCredits == 0 {
+			} else if rem := weeklyRemaining(c.Windows, p.ModelScope); p.WeeklyReservePct > 0 && rem >= 0 && rem <= p.WeeklyReservePct && c.ResetCredits == 0 {
 				reason := fmt.Sprintf("weekly %.0f%% left ≤ reserve %.0f%%", rem, p.WeeklyReservePct)
 				if c.ExtraUsage != "" {
 					if extra == "" {

@@ -84,8 +84,9 @@ them, and running it again would apply its flags twice.
   `switch_pct`. The shim execs the CLI, so the lease follows its pid.
 - *Worker* (`claude -p`, `codex exec`, or a non-terminal stdout): scored
   per call, kept off accounts that carry an interactive session when an
-  alternative exists, capped at `max_workers_per_account`, and skipped on
-  accounts whose weekly remaining is at or below `weekly_reserve_pct`. The
+  alternative exists, and capped at `max_workers_per_account`. Workers can
+  use the last fraction of weekly quota by default. To save a percentage
+  for interactive sessions, set `weekly_reserve_pct` above zero. The
   worker runs as a child with its output tee'd; if the provider rejects it
   with a usage-limit message early (little output, or within seconds) and
   within `retry_max_seconds`, the account is benched and the same command
@@ -1494,7 +1495,7 @@ wrapper = ""
 interactive_policy = "sticky"   # sticky | score
 switch_pct = 95.0
 stale_after_seconds = 900
-weekly_reserve_pct = 5.0
+weekly_reserve_pct = 0.0
 max_workers_per_account = 3
 max_depth = 3
 min_hours = 0.25
