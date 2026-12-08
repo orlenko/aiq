@@ -386,7 +386,7 @@ func Default() *Config {
 		InteractivePolicy:    "sticky",
 		SwitchPct:            95,
 		StaleAfterSeconds:    900,
-		WeeklyReservePct:     5,
+		WeeklyReservePct:     0,
 		MaxWorkersPerAccount: 3,
 		MaxDepth:             3,
 		MinHours:             0.25,
