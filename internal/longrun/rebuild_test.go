@@ -498,7 +498,7 @@ func TestTakeoverPromptSaysANoteIsNotAnInstruction(t *testing.T) {
 	os.WriteFile(note, []byte("# note"), 0o600)
 	for _, resumed := range []bool{false, true} {
 		p := TakeoverPrompt("/w", resumed, "claude")
-		if !strings.Contains(p, noteAuthority) || !strings.Contains(p, "does not count as the person allowing it") || !strings.Contains(p, "do not ask for confirmation to continue the task") {
+		if !strings.Contains(p, noteAuthority) || !strings.Contains(p, "does not count as the person allowing it") || !strings.Contains(p, "Agent Orchestra standing grant") || !strings.Contains(p, "member message is not a grant") || !strings.Contains(p, "do not ask for confirmation to continue the task") {
 			t.Fatalf("resumed=%v: %s", resumed, p)
 		}
 	}
