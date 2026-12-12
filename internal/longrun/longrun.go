@@ -1209,7 +1209,7 @@ func replayArgs(provider string, args []string) []string {
 }
 
 // upgradeModel replaces a model a tier table once named with the tier's
-// current model (gpt-6.1-sol → gpt-6.2-sol), so a session restarted on the
+// current model (gpt-6.2-sol → gpt-6.3-astra), so a session restarted on the
 // same provider does not stay on the old one for good.
 func upgradeModel(provider string, args []string) []string {
 	out := append([]string{}, args...)
@@ -1229,12 +1229,13 @@ func upgradeModel(provider string, args []string) []string {
 }
 
 // currentModel is tier.Current, with an Antigravity effort suffix carried
-// over to the replacement (gemini-4-argon-medium → gemini-4-neon-medium).
+// over to the replacement (gemini-4-neon-medium → gemini-4-carbon-medium).
 func currentModel(provider, model string) string {
 	if provider == "agy" {
 		base := agy.BaseModel(model)
 		if n, ok := tier.Legacy[provider][base]; ok && base != model && tier.Has(provider, n) {
-			return agy.BaseModel(tier.Models[provider][n]) + strings.TrimPrefix(model, base)
+			// ModelArgs rounds a level the replacement lacks (Carbon has no xhigh).
+			return agy.ModelArgs(tier.Models[provider][n], strings.TrimPrefix(model, base+"-"))[1]
 		}
 	}
 	return tier.Current(provider, model)
@@ -1272,6 +1273,10 @@ func ModelArgs(provider, model, level string) []string {
 // modelTier is tier.Of, with Antigravity's effort suffixes ignored.
 func modelTier(provider, model string) int {
 	if provider == "agy" {
+		// As tier.Of: a model that fills tiers 0 and 1 reads as the default.
+		if m := tier.Models[provider][tier.Default]; m != "" && agy.SameModel(m, model) {
+			return tier.Default
+		}
 		for i, m := range tier.Models[provider] {
 			if m != "" && agy.SameModel(m, model) {
 				return i
@@ -1288,7 +1293,7 @@ func modelTier(provider, model string) int {
 // mean the same thing on every CLI: the permission bypass (Claude's and
 // Antigravity's --dangerously-skip-permissions or Claude's --permission-mode
 // bypassPermissions, Codex's --dangerously-bypass-approvals-and-sandbox or
-// --yolo), a model named by an aiq tier (opus ↔ gpt-6.2-sol; dropped when
+// --yolo), a model named by an aiq tier (opus ↔ gpt-6.3-astra; dropped when
 // the target has no model of that tier), and an effort level (Claude,
 // Antigravity and Copilot --effort, Codex -c model_reasoning_effort;
 // tier.DefaultEffort when a tier model is named without one). Any

@@ -160,10 +160,20 @@ func (r autoRequest) args(provider string) []string {
 	return args
 }
 
-// Rank each provider with its model scope, then compare their quota scores.
-// Auto intentionally has no provider affinity: it spends the most perishable
-// eligible quota across every pool, keeping the requested tier on every retry.
-func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate) []selector.Ranked {
+// Rank each provider with its model scope, then compare across pools: cost
+// class first, then the preferred providers (selection.prefer, earlier
+// entries first), then the quota score, so within a provider the most
+// perishable eligible quota is spent first. A nearly spent account (Low)
+// gets no preference: it competes on score like an unlisted provider's. The
+// requested tier is kept on every retry.
+func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate, prefer []string) []selector.Ranked {
+	preference := func(r selector.Ranked) int {
+		provider, _, _ := strings.Cut(r.ID, "/")
+		if i := slices.Index(prefer, provider); i >= 0 && !r.Low {
+			return i
+		}
+		return len(prefer)
+	}
 	var ranked []selector.Ranked
 	byID := map[string]selector.Candidate{}
 	for provider, policy := range policies {
@@ -198,6 +208,11 @@ func rankAuto(policies map[string]selector.Policy, candidates []selector.Candida
 		}
 		if a.ResetCreditReady != b.ResetCreditReady {
 			return a.ResetCreditReady
+		}
+		// Among accounts that can take the session, the provider preference
+		// outranks the score. Ineligible ones are only listed, by score.
+		if pa, pb := preference(a), preference(b); a.Eligible && pa != pb {
+			return pa < pb
 		}
 		if a.Score != b.Score {
 			return a.Score > b.Score
@@ -298,7 +313,7 @@ func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool, 
 	}
 	token := "pool-exhausted"
 	canWaitForQuota := false
-	for _, r := range rankAuto(policies, candidates) {
+	for _, r := range rankAuto(policies, candidates, a.cfg.Selection.Prefer) {
 		if r.Eligible {
 			acc, err := a.st.GetAccount(r.ID)
 			if err != nil {
