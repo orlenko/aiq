@@ -1242,18 +1242,25 @@ last-resort ones `last`.
 
 Inside a cost class, `auto` takes the providers in `selection.prefer`
 first, in the order listed (default `["codex"]`). The preference goes
-before the quota score: a Codex account that can take the session is used
-even when another provider's quota is closer to expiring, and the score
-decides among Codex accounts and, once none is eligible, among the rest. It
-comes after eligibility, the cost order, the long-session drain floor and
-the rule that keeps workers off an account carrying an interactive session.
-`aiq run <provider>` and the accounts inside one provider are ranked as
-before. Set `prefer = []` to rank every provider by score alone.
+before the quota score: a Codex account with quota to spare is used even
+when another provider's quota is closer to expiring, and the score decides
+among Codex accounts and, once none is left, among the rest. It comes after
+eligibility, the cost order, the long-session drain floor, the rule that
+keeps workers off an account carrying an interactive session, and an
+account that is ready to earn its reset credit. A nearly spent account
+(past `switch_pct` for an interactive pick, at or below `drain_pct` for a
+long session) gets no preference and competes on score. Workers have no
+such mark; a worker sent to a Codex account in its last points is retried
+elsewhere when the provider rejects it. `aiq run <provider>` and the
+accounts inside one provider are ranked as before. Set `prefer = []` to
+rank every provider by score alone.
 
 A long session still moves to another account of its own provider first,
 since that resumes the conversation. After that it follows
-`long.fallback`, which defaults to the preferred providers, then the
-others.
+`long.fallback`. When the config file does not set it, that is the
+preferred providers, then the others. aiq writes the whole file whenever
+it saves a setting, so a file aiq has saved keeps the order it holds until
+you edit the line.
 
 ## Install
 

@@ -169,8 +169,9 @@ type Selection struct {
 	// Prefer lists providers auto tries first, earlier entries first, among
 	// accounts of the same cost class that can take the session: it goes
 	// before the quota score, so a preferred provider's account is used
-	// while it is eligible even when another's quota is closer to expiring.
-	// Empty ranks every provider by score alone.
+	// while it has quota to spare even when another's is closer to expiring.
+	// A nearly spent account gets no preference. Empty ranks every provider
+	// by score alone. It also orders long.fallback when that is not set.
 	Prefer []string `toml:"prefer"`
 }
 
@@ -472,6 +473,11 @@ func Load() (*Config, error) {
 		if !KnownProvider(name) {
 			return nil, fmt.Errorf("%s: selection.prefer: unknown provider %q; choose from %s", paths.ConfigFile(), name, ProviderList(", "))
 		}
+	}
+	// The default takeover order follows the file's preference, not the
+	// default one Default() filled in before the file was read.
+	if !md.IsDefined("long", "fallback") {
+		c.Long.Fallback = c.preferredFirst()
 	}
 	seen := map[string]bool{}
 	for _, h := range c.Fleet.Hosts {

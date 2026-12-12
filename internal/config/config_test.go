@@ -126,6 +126,16 @@ func TestSelectionPrefer(t *testing.T) {
 	if c, err = Load(); err != nil || len(c.Selection.Prefer) != 0 || c.PreferRank("codex") != c.PreferRank("claude") || strings.Join(c.Long.Fallback, ",") != "agy,claude" {
 		t.Fatalf("explicit: prefer %v, fallback %v, %v", c.Selection.Prefer, c.Long.Fallback, err)
 	}
+	// Without long.fallback, the takeover order follows the file's preference.
+	for prefer, want := range map[string]string{
+		`["agy", "claude"]`: "agy,claude,codex,copilot",
+		`[]`:                "claude,codex,agy,copilot",
+	} {
+		writeConfig(t, "version = 2\n[selection]\nprefer = "+prefer+"\n")
+		if c, err = Load(); err != nil || strings.Join(c.Long.Fallback, ",") != want {
+			t.Errorf("prefer = %s: fallback %v, %v; want %s", prefer, c.Long.Fallback, err, want)
+		}
+	}
 	writeConfig(t, "version = 2\n[selection]\nprefer = [\"gemini\"]\n")
 	if _, err := Load(); err == nil {
 		t.Error("an unknown provider in selection.prefer must be refused")

@@ -19,9 +19,10 @@ package tier
 // 5.5, Sonnet 5.5, Haiku 5.5 as of 2026-10-10). The others name versions,
 // checked that day against `codex`'s model list, `agy models` and
 // `copilot help config` (Codex again on 2026-11-17, Antigravity's CLI
-// catalog on 2026-11-30). gpt-6.3-astra was added on 2026-12-12 from the
-// release announcement, not from a Codex model list. Update them when a
-// newer model of a class ships.
+// catalog on 2026-11-30). gpt-6.3-astra was added on 2026-12-12, checked
+// against the model catalog built into codex-cli 0.177.3: it needs
+// codex-cli 0.177.0 or later, and 6.3 has no Sol, Terra or Luna. Update
+// them when a newer model of a class ships.
 var Models = map[string][4]string{
 	"claude": {"fable", "opus", "sonnet", "haiku"},
 	"codex":  {"gpt-6.3-astra", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},

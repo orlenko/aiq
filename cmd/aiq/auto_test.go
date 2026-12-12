@@ -290,9 +290,9 @@ func TestAutoRankingLastResortGoesLast(t *testing.T) {
 // still come before the preference.
 func TestAutoRankingPrefersConfiguredProvider(t *testing.T) {
 	now := time.Now()
-	prefer := config.Default().PreferRank
-	if prefer("codex") >= prefer("claude") || prefer("claude") != prefer("agy") {
-		t.Fatalf("default preference: codex %d, claude %d, agy %d", prefer("codex"), prefer("claude"), prefer("agy"))
+	prefer := config.Default().Selection.Prefer
+	if strings.Join(prefer, ",") != "codex" {
+		t.Fatalf("default preference: %v", prefer)
 	}
 	policies := map[string]selector.Policy{}
 	for _, p := range []string{"claude", "codex", "agy"} {
@@ -301,7 +301,7 @@ func TestAutoRankingPrefersConfiguredProvider(t *testing.T) {
 	weekly := func(used float64, resetIn time.Duration) []state.Window {
 		return []state.Window{{Kind: state.KindWeekly, UsedPct: used, ResetsAt: now.Add(resetIn).Unix(), ObservedAt: now.Unix()}}
 	}
-	order := func(cands []selector.Candidate, prefer func(string) int) string {
+	order := func(cands []selector.Candidate, prefer []string) string {
 		var ids []string
 		for _, r := range rankAuto(policies, cands, prefer) {
 			ids = append(ids, r.ID)
@@ -324,6 +324,24 @@ func TestAutoRankingPrefersConfiguredProvider(t *testing.T) {
 	cands[2].Windows = weekly(97, 6*24*time.Hour)
 	if got := order(cands, prefer); got != "claude/soon agy/main codex/slow" {
 		t.Fatalf("preferred account below the floor: %s", got)
+	}
+	// An interactive pick past switch_pct is nearly spent too: no preference,
+	// so it competes on score, as it would with no preference set.
+	for p, pol := range policies {
+		pol.FloorPct = 0
+		policies[p] = pol
+	}
+	if got, want := order(cands, prefer), order(cands, nil); got != want || strings.HasPrefix(got, "codex/") {
+		t.Fatalf("nearly spent preferred account: %s, by score %s", got, want)
+	}
+	cands[2].Windows = weekly(90, 6*24*time.Hour)
+	if got := order(cands, prefer); got != "codex/slow claude/soon agy/main" {
+		t.Fatalf("preferred account with quota to spare: %s", got)
+	}
+	// A reset credit that is ready to be earned still goes first.
+	credit := selector.Candidate{ID: "claude/credit", Enabled: true, HasCredential: true, Windows: weekly(98, 4*24*time.Hour), ResetCredits: 1, ResetCreditExpiry: now.Add(6 * time.Hour).Unix()}
+	if got := rankAuto(policies, append([]selector.Candidate{credit}, cands...), prefer); got[0].ID != "claude/credit" || !got[0].ResetCreditReady || got[1].ID != "codex/slow" {
+		t.Fatalf("ready reset credit against the preference: %+v", got)
 	}
 	cands[2].Windows = weekly(100, 6*24*time.Hour)
 	if got := rankAuto(policies, cands, prefer); got[0].ID != "claude/soon" || got[2].Eligible {

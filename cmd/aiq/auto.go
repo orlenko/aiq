@@ -161,10 +161,19 @@ func (r autoRequest) args(provider string) []string {
 }
 
 // Rank each provider with its model scope, then compare across pools: cost
-// class first, then the preferred providers (selection.prefer, by prefer's
-// rank), then the quota score, so within a provider the most perishable
-// eligible quota is spent first. The requested tier is kept on every retry.
-func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate, prefer func(provider string) int) []selector.Ranked {
+// class first, then the preferred providers (selection.prefer, earlier
+// entries first), then the quota score, so within a provider the most
+// perishable eligible quota is spent first. A nearly spent account (Low)
+// gets no preference: it competes on score like an unlisted provider's. The
+// requested tier is kept on every retry.
+func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate, prefer []string) []selector.Ranked {
+	preference := func(r selector.Ranked) int {
+		provider, _, _ := strings.Cut(r.ID, "/")
+		if i := slices.Index(prefer, provider); i >= 0 && !r.Low {
+			return i
+		}
+		return len(prefer)
+	}
 	var ranked []selector.Ranked
 	byID := map[string]selector.Candidate{}
 	for provider, policy := range policies {
@@ -191,20 +200,19 @@ func rankAuto(policies map[string]selector.Policy, candidates []selector.Candida
 		}
 		ca, cb := byID[a.ID], byID[b.ID]
 		provider, _, _ := strings.Cut(a.ID, "/")
-		other, _, _ := strings.Cut(b.ID, "/")
 		if policies[provider].Mode == state.ModeWorker {
 			guarded := func(c selector.Candidate) bool { return c.InteractiveLeases > 0 && c.ResetCredits == 0 }
 			if guarded(ca) != guarded(cb) {
 				return !guarded(ca)
 			}
 		}
-		// Among accounts that can take the session, the provider preference
-		// outranks the score. Ineligible ones are only listed, by score.
-		if a.Eligible && prefer != nil && prefer(provider) != prefer(other) {
-			return prefer(provider) < prefer(other)
-		}
 		if a.ResetCreditReady != b.ResetCreditReady {
 			return a.ResetCreditReady
+		}
+		// Among accounts that can take the session, the provider preference
+		// outranks the score. Ineligible ones are only listed, by score.
+		if pa, pb := preference(a), preference(b); a.Eligible && pa != pb {
+			return pa < pb
 		}
 		if a.Score != b.Score {
 			return a.Score > b.Score
@@ -305,7 +313,7 @@ func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool, 
 	}
 	token := "pool-exhausted"
 	canWaitForQuota := false
-	for _, r := range rankAuto(policies, candidates, a.cfg.PreferRank) {
+	for _, r := range rankAuto(policies, candidates, a.cfg.Selection.Prefer) {
 		if r.Eligible {
 			acc, err := a.st.GetAccount(r.ID)
 			if err != nil {
