@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createQuotaView, quotaPercent, quotaMoney, quotaSpan, quotaLoginCommand} from "./quota_view.js";
+import {createQuotaView, quotaPercent, quotaMoney, quotaSpan, quotaLoginCommand, quotaAuthorizeCommand} from "./quota_view.js";
 
 // Synthetic DOM for lifecycle and content checks; NOT browser proof. Invented values only.
 class Target {
@@ -106,6 +106,11 @@ test("helpers: percent, money in minor units, spans and quoted login commands", 
   assert.equal(quotaLoginCommand("codex/a", "claude"), null);
   assert.equal(quotaLoginCommand("claude/-x", "claude"), null);
   assert.equal(quotaLoginCommand("claude/a/b", "claude"), null);
+  assert.equal(quotaAuthorizeCommand("claude/work", "claude"), "aiq account authorize claude/work");
+  assert.equal(quotaAuthorizeCommand("codex/work", "codex"), "aiq account authorize codex/work");
+  assert.equal(quotaAuthorizeCommand("claude/it's$x", "claude"), "aiq account authorize 'claude/it'\\''s$x'");
+  assert.equal(quotaAuthorizeCommand("agy/work", "agy"), null);
+  assert.equal(quotaAuthorizeCommand("claude/a\nb", "claude"), null);
 });
 
 test("refuses incomplete configuration", () => {
@@ -228,14 +233,45 @@ test("login problems: copy a quoted command, keep raw errors behind a disclosure
     assert.ok(p, raw + " is not in a disclosure");
   }
   const buttons = f.find("nav-quotas-copy");
-  assert.equal(buttons.length, 2);
+  assert.equal(buttons.length, 3);
   assert.equal(buttons[0].getAttribute("aria-label"), "Copy login command for claude/a");
+  assert.equal(buttons[1].getAttribute("aria-label"), "Copy login command for codex/c");
+  assert.equal(buttons[2].getAttribute("aria-label"), "Copy authorize command for codex/c");
+  assert.ok(walk(cards[2]).some(n => n.className.includes("nav-quotas-note") &&
+    n.textContent.includes("CLI is logged in as other@invented.test, but account is codex/c@invented.test.")));
   buttons[0].click();
   await tick();
   assert.deepEqual(f.copies, ["aiq account login claude/a"]);
   assert.equal(f.announcements.at(-1), "Copied the login command");
   buttons[1].click();
+  await tick();
   assert.deepEqual(f.copies, ["aiq account login claude/a", "aiq account login codex/c"]);
+  buttons[2].click();
+  await tick();
+  assert.deepEqual(f.copies, ["aiq account login claude/a", "aiq account login codex/c", "aiq account authorize codex/c"]);
+  assert.equal(f.announcements.at(-1), "Copied the authorize command");
+});
+
+test("Claude mismatch and duplicate identities explain the conflict and offer authorize", async () => {
+  const f = fixture(); f.mount();
+  const d = doc({accounts: [
+    account("claude/a", "claude", {identity: "shared@invented.test", login: login({cli_mismatch: true, cli_identity: "own@invented.test"})}),
+    account("claude/b", "claude", {identity: "Shared@Invented.Test", rank: 2}),
+    account("claude/off", "claude", {identity: "shared@invented.test", enabled: false}),
+    account("codex/c", "codex", {identity: "shared@invented.test"}),
+  ]});
+  await f.resolve(0, d);
+  const cards = f.find("nav-quotas-card");
+  assert.ok(walk(cards[0]).some(n => n.textContent.includes("CLI is logged in as own@invented.test, but quota poll reads shared@invented.test.")));
+  assert.ok(walk(cards[0]).some(n => n.textContent.includes("Same quota account as claude/b.")));
+  assert.ok(walk(cards[1]).some(n => n.textContent.includes("Same quota account as claude/a.")));
+  assert.equal(walk(cards[2]).some(n => n.textContent.includes("Same quota account")), false);
+  assert.equal(walk(cards[3]).some(n => n.textContent.includes("Same account")), false);
+  const buttons = f.find("nav-quotas-copy");
+  assert.equal(buttons.length, 2);
+  buttons[0].click(); await tick();
+  buttons[1].click(); await tick();
+  assert.deepEqual(f.copies, ["aiq account login claude/a", "aiq account authorize claude/a"]);
 });
 
 test("a copy that fails is reported; a disabled account offers no command", async () => {

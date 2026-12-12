@@ -62,6 +62,47 @@ export function quotaResetGrant(account) {
   return `${count} ${noun}${count === 1 ? "" : "s"}${expiry ? " · next expires "+localTime(expiry).slice(5) : ""}`;
 }
 
+export function quotaMismatch(account) {
+  if (!account || account.enabled === false) return "";
+  const login = account.login;
+  if (login?.cli_mismatch !== true || login.cli === "out" || login.cli === "unreadable") return "";
+  if (login.has_credential === false) return "";
+  if (account.provider === "codex" && account.ineligible === "authentication required") return "";
+  const cli = typeof login.cli_identity === "string" ? login.cli_identity.trim() : "";
+  const expected = typeof account.identity === "string" ? account.identity.trim() : "";
+  if (account.provider === "claude") {
+    if (cli && expected) return `CLI is logged in as ${cli}, but quota poll reads ${expected}`;
+    if (cli) return `CLI is logged in as ${cli}, which does not match the quota poll`;
+    if (expected) return `CLI login does not match quota poll (${expected})`;
+    return "CLI login does not match the quota poll";
+  }
+  if (cli && expected) return `CLI is logged in as ${cli}, but account is ${expected}`;
+  if (cli) return `CLI is logged in as ${cli}, which does not match this account`;
+  if (expected) return `CLI login does not match ${expected}`;
+  return "CLI login does not match this account";
+}
+
+export function quotaDuplicateIdentities(accounts) {
+  const byIdentity = new Map();
+  for (const account of accounts ?? []) {
+    if (!account || account.enabled === false) continue;
+    const id = typeof account.id === "string" ? account.id.trim() : "";
+    const provider = typeof account.provider === "string" ? account.provider.trim() : "";
+    const identity = typeof account.identity === "string" ? account.identity.trim().toLowerCase() : "";
+    if (!id || !provider || !identity) continue;
+    const key = provider + "\u001f" + identity;
+    if (!byIdentity.has(key)) byIdentity.set(key, []);
+    const list = byIdentity.get(key);
+    if (!list.includes(id)) list.push(id);
+  }
+  const duplicates = new Map();
+  for (const ids of byIdentity.values()) {
+    if (ids.length < 2) continue;
+    for (const id of ids) duplicates.set(id, ids.filter(other => other !== id));
+  }
+  return duplicates;
+}
+
 export function quotaRenewals(account) {
   if (account.enabled === false) return [];
   // Build command hints from the account identifier. Provider error text is
@@ -77,10 +118,18 @@ export function quotaRenewals(account) {
   const add = (kind, text) => hints.push({kind, text, command: argument ? `aiq account ${kind} ${argument}` : ""});
   const missingLogin = login?.has_credential === false && login.cli !== "unreadable";
   const codexAuthRequired = provider === "codex" && account.ineligible === "authentication required";
-  if (login?.cli === "out" || login?.cli_mismatch === true || missingLogin || codexAuthRequired) {
+  const needsLogin = login?.cli === "out" || missingLogin || codexAuthRequired;
+  const mismatch = !needsLogin && login?.cli_mismatch === true && login.cli !== "unreadable";
+  const needsAuthorize = provider === "claude" && /^(no poll grant|grant expired|usage: HTTP 401)\b/.test(account.poll_error ?? "");
+  if (needsLogin) {
     add("login", "CLI login required");
-  }
-  if (provider === "claude" && /^(no poll grant|grant expired|usage: HTTP 401)\b/.test(account.poll_error ?? "")) {
+    if (needsAuthorize) add("authorize", "Quota authorization required");
+  } else if (mismatch) {
+    add("login", provider === "claude" ? "Re-login CLI to match quota" : "Re-login CLI");
+    if (needsAuthorize) add("authorize", "Quota authorization required");
+    else if (provider === "claude") add("authorize", "Or re-authorize quota poll");
+    else if (provider === "codex") add("authorize", "Or confirm CLI identity");
+  } else if (needsAuthorize) {
     add("authorize", "Quota authorization required");
   }
   return hints;

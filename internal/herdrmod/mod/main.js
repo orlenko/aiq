@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel, InputState, Popover, ScrollHandle, VirtualListScrollHandle, v_virtual_list, Scrollbar, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { exec, hc, machines, panes, focused, run, checking, nextCommand } from "herdr";
 import { Bridge, matchesTarget } from "./protocol.js";
-import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaRenewals, collapseChains, sessionDivider, sameWindow, clockTime } from "./state.js";
+import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, sessionDivider, sameWindow, clockTime } from "./state.js";
 import { appearances, createUI, loadAppearance, saveAppearance, makeProse } from "./ui.js";
 
 // Each card has four 20px lines, three 4px gaps, 24px of padding and a border.
@@ -465,11 +465,15 @@ export default class AIQ extends View {
         ]))
     ]);
   }
-  quotaCard(account, now) {
+  quotaCard(account, now, duplicates = []) {
     const t = this.ui.colors();
     const identity = [account.plan, account.label || account.identity].filter(Boolean).join(" · ");
     const grant = quotaResetGrant(account);
+    const mismatch = quotaMismatch(account);
     const renewals = quotaRenewals(account);
+    const duplicateText = account.enabled !== false && duplicates.length
+      ? `${account.provider === "claude" ? "Same quota account as" : "Same account as"} ${duplicates.join(", ")}`
+      : "";
     return v_flex().min_w(0).p(12).gap(6).rounded(6).border(1).border_color(t.border).children([
       h_flex().justify_between().items_start().gap(10).children([
         h_flex().min_w(0).gap(7).flex_wrap().children([
@@ -501,11 +505,13 @@ export default class AIQ extends View {
         const text = `${l.mode} · ${l.workspace || l.cwd}`;
         return this.ui.label(text,true).min_w(0).truncate().tooltip(text);
       }),
+      mismatch ? this.ui.label(mismatch).min_w(0).max_w_full().whitespace_normal().text_color(t.ansi1).font_semibold() : null,
+      duplicateText ? this.ui.label(duplicateText).min_w(0).max_w_full().whitespace_normal().text_color(t.ansi3) : null,
       ...renewals.map(hint => h_flex().items_baseline().gap(8).flex_wrap().children([
         this.ui.label(hint.text).text_color(t.ansi1).font_semibold(),
         hint.command ? this.ui.label(hint.command).font_family("Menlo") : null
       ].filter(Boolean))),
-      account.poll_error && !renewals.some(hint=>hint.kind==="authorize") && account.ineligible!=="authentication required"
+      account.poll_error && !renewals.some(hint=>hint.text==="Quota authorization required") && account.ineligible!=="authentication required"
         ? this.ui.label("Latest quota read failed.",true) : null
     ].filter(Boolean));
   }
@@ -513,17 +519,23 @@ export default class AIQ extends View {
     const t = this.ui.colors();
     const machines = [];
     for (const {machine, quotas} of this.sources.values()) {
-      const items = (quotas?.value?.data.accounts ?? []).flatMap(account =>
-        quotaRenewals(account).map(hint => ({...hint, account: account.id}))
-      );
-      if (!items.length) continue;
-      machines.push(v_flex().w(420).max_w_full().min_w(0).gap(4).children([
-        div().font_semibold().child(machine === null ? "On this machine" : `On ${machine}`),
-        quotas.error ? this.ui.label("Showing last known data",true) : null,
-        ...items.map(({account, kind, text, command}) => {
-          if (!command) return this.ui.label(`${account} · ${text}`,true).whitespace_normal();
-          const id = JSON.stringify([machine,account,kind]);
-          return h_flex().w_full().min_w(0).items_center().gap(8).children([
+      const entries = [];
+      for (const account of quotas?.value?.data.accounts ?? []) {
+        const hints = quotaRenewals(account);
+        if (!hints.length) continue;
+        const mismatch = quotaMismatch(account);
+        if (mismatch) {
+          const chooseOne = hints.length > 1 && !hints.some(hint => hint.text === "Quota authorization required");
+          entries.push(this.ui.label(`${account.id} · ${mismatch}${chooseOne ? " (run one)" : ""}`)
+            .text_color(t.ansi1).whitespace_normal());
+        }
+        for (const {kind, text, command} of hints) {
+          if (!command) {
+            entries.push(this.ui.label(`${account.id} · ${text}`,true).whitespace_normal());
+            continue;
+          }
+          const id = JSON.stringify([machine,account.id,kind]);
+          entries.push(h_flex().w_full().min_w(0).items_center().gap(8).children([
             this.ui.label(command).font_family("Menlo").flex_1().min_w(0).whitespace_normal(),
             this.ui.button("quota-copy-"+id,this.copiedQuotaCommand?.id===id?"Copied":"Copy",(_e,cx)=>{
               cx.write_to_clipboard(command);
@@ -536,8 +548,14 @@ export default class AIQ extends View {
                 cx.notify();
               });
             }).w(66).px(6).py(3).flex_shrink_0()
-          ]);
-        })
+          ]));
+        }
+      }
+      if (!entries.length) continue;
+      machines.push(v_flex().w(420).max_w_full().min_w(0).gap(4).children([
+        div().font_semibold().child(machine === null ? "On this machine" : `On ${machine}`),
+        quotas.error ? this.ui.label("Showing last known data",true) : null,
+        ...entries
       ].filter(Boolean)));
     }
     if (!machines.length) return null;
@@ -552,11 +570,12 @@ export default class AIQ extends View {
     const now=Date.now();
     return v_flex().id("quotas-scroll").h(Math.max(300,this.size.height-150)).flex_1().min_h(0).overflow_y_scrollbar().px(24).py(10).gap(18).children([this.quotaTodo(),...this.sourceList().map(s=>{
       const e=s.quotas?.value;
+      const duplicates=e?quotaDuplicateIdentities(e.data.accounts):new Map();
       return v_flex().gap(8).children([
         div().font_semibold().text_size(18).child(s.machine??"Here"),
         ...(e?[h_flex().gap(16).items_start().children(["agy","claude","codex",...(e.data.accounts.some(a=>a.provider==="copilot")?["copilot"]:[])].map(provider=>v_flex().flex_1().min_w(0).gap(8).children([
           div().text_color(t.muted).font_semibold().child(provider.toUpperCase()),
-          ...e.data.accounts.filter(a=>a.provider===provider).map(account=>this.quotaCard(account,now))
+          ...e.data.accounts.filter(a=>a.provider===provider).map(account=>this.quotaCard(account,now,duplicates.get(account.id)??[]))
         ])))]:[this.ui.label("No quota snapshot available.",true)])
       ]);
     })].filter(Boolean));

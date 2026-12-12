@@ -51,6 +51,25 @@ for (const changes of [{eligible:true},{enabled:false},{provider:'claude',id:'cl
 for (const changes of [{has_credential:false},{cli_login:'out'},{cli_mismatch:true,cli_identity:'demo@example.invalid'}]) {
   assert.ok(card(changes).includes('aiq account login codex/demo'),'existing login guidance retained');
 }
+const claudeMismatch = card({id:'claude/second',provider:'claude',identity:'third@example.invalid',cli_mismatch:true,cli_identity:'second@example.invalid'});
+assert.ok(claudeMismatch.includes('CLI is second@example.invalid, quota poll is third@example.invalid'));
+assert.ok(claudeMismatch.includes('<code>aiq account login claude/second</code>'));
+assert.ok(claudeMismatch.includes('<code>aiq account authorize claude/second</code>'));
+const codexMismatch = card({id:'codex/second',provider:'codex',identity:'old@example.invalid',cli_mismatch:true,cli_identity:'new@example.invalid'});
+assert.ok(codexMismatch.includes('CLI is new@example.invalid, account is old@example.invalid'));
+assert.ok(codexMismatch.includes('<code>aiq account authorize codex/second</code>'));
+const agyMismatch = card({id:'agy/one',provider:'agy',identity:'a@example.invalid',cli_mismatch:true,cli_identity:'b@example.invalid'});
+assert.ok(agyMismatch.includes('<code>aiq account login agy/one</code>'));
+assert.ok(!agyMismatch.includes('aiq account authorize'));
+const dupeCard = vm.runInNewContext(source + '\nconst dupes = duplicateIdentities(accounts); accountCard(accounts[0], dupes.get(accounts[0].id))', {
+  accounts: [
+    {id:'claude/second',provider:'claude',identity:'shared@example.invalid',enabled:true,has_credential:true,eligible:true,windows:[],leases:[],score:1,rank:1},
+    {id:'claude/third<x>',provider:'claude',identity:'Shared@Example.Invalid',enabled:true,has_credential:true,eligible:true,windows:[],leases:[],score:1,rank:2},
+    {id:'claude/off',provider:'claude',identity:'shared@example.invalid',enabled:false,has_credential:true,eligible:false,windows:[],leases:[],score:0,rank:0},
+  ],
+});
+assert.ok(dupeCard.includes('Same quota account as claude/third&lt;x&gt;'));
+assert.ok(!dupeCard.includes('claude/off'));
 for (const id of ['codex/demo;literal','codex/demo$(literal)','codex/demo'+String.fromCharCode(96)+'literal'+String.fromCharCode(96),"codex/demo'quote",'codex/<demo>&']) {
   const command=remedy.exec(card({id}))?.[1];
   assert.ok(command,'login remedy missing for invented account identifier');

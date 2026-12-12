@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {documentBlocks} from './mod/markdown.js';
-import {Selection,groups,rowKey,sessionKey,localTime,mergeSessionRows,omissionNotice,quotaCountdown,quotaResetGrant,quotaRenewals,collapseChains,sessionDivider} from './mod/state.js';
+import {Selection,groups,rowKey,sessionKey,localTime,mergeSessionRows,omissionNotice,quotaCountdown,quotaResetGrant,quotaMismatch,quotaDuplicateIdentities,quotaRenewals,collapseChains,sessionDivider} from './mod/state.js';
 import {Bridge,argsFor,decode,MAX_REPLY,matchesTarget,validTarget} from './mod/protocol.js';
 const host='3f0c9a1e5b7d24680aceb13579bdf024',revision='1'.repeat(64);
 const row=(id,session='first')=>({id:String(id),host,machine:null,revision,provider:'claude',conversation_id:session,workspace:'/invented/'+session,raised_at_ms:id,state:'open',first:{preview:'Question',bytes:8,truncated:false},latest:{preview:'Question',bytes:8,truncated:false}});
@@ -48,6 +48,49 @@ test('quota renewal hints use fixed commands and a literal account argument',()=
   assert.deepEqual(quotaRenewals({...a,poll_error:'invented HTTP 500'}),[]);
   assert.deepEqual(quotaRenewals({...a,login:{has_credential:false,cli:'unreadable'}}),[]);
   assert.deepEqual(quotaRenewals({...loggedOut,enabled:false}),[]);
+});
+test('quota mismatch and duplicate identities explain inconsistencies and offer both remedies',()=>{
+  const claude={id:'claude/second',provider:'claude',identity:'third@example.invalid',enabled:true,
+    login:{has_credential:true,cli:'in',cli_identity:'second@example.invalid',cli_mismatch:true}};
+  assert.equal(quotaMismatch(claude),'CLI is logged in as second@example.invalid, but quota poll reads third@example.invalid');
+  assert.deepEqual(quotaRenewals(claude),[
+    {kind:'login',text:'Re-login CLI to match quota',command:'aiq account login claude/second'},
+    {kind:'authorize',text:'Or re-authorize quota poll',command:'aiq account authorize claude/second'},
+  ]);
+  // A revoked poll grant alongside a mismatch emits one authorize hint, not two.
+  assert.deepEqual(quotaRenewals({...claude,poll_error:'grant expired'}),[
+    {kind:'login',text:'Re-login CLI to match quota',command:'aiq account login claude/second'},
+    {kind:'authorize',text:'Quota authorization required',command:'aiq account authorize claude/second'},
+  ]);
+  const codex={id:'codex/second',provider:'codex',identity:'old@example.invalid',enabled:true,
+    login:{has_credential:true,cli:'in',cli_identity:'new@example.invalid',cli_mismatch:true}};
+  assert.equal(quotaMismatch(codex),'CLI is logged in as new@example.invalid, but account is old@example.invalid');
+  assert.deepEqual(quotaRenewals(codex),[
+    {kind:'login',text:'Re-login CLI',command:'aiq account login codex/second'},
+    {kind:'authorize',text:'Or confirm CLI identity',command:'aiq account authorize codex/second'},
+  ]);
+  // Providers without `aiq account authorize` only get the login command.
+  const agy={id:'agy/one',provider:'agy',identity:'a@example.invalid',enabled:true,
+    login:{has_credential:true,cli:'in',cli_identity:'b@example.invalid',cli_mismatch:true}};
+  assert.deepEqual(quotaRenewals(agy),[{kind:'login',text:'Re-login CLI',command:'aiq account login agy/one'}]);
+  assert.equal(quotaMismatch({...claude,enabled:false}),'');
+  assert.equal(quotaMismatch({...claude,login:{...claude.login,cli:'out'}}),'');
+  assert.equal(quotaMismatch({...claude,login:{...claude.login,cli:'unreadable'}}),'');
+  assert.equal(quotaMismatch({...codex,ineligible:'authentication required'}),'');
+  assert.equal(quotaMismatch({...claude,identity:''}),'CLI is logged in as second@example.invalid, which does not match the quota poll');
+  assert.equal(quotaMismatch({...claude,login:{...claude.login,cli_identity:''}}),'CLI login does not match quota poll (third@example.invalid)');
+
+  const dupes=quotaDuplicateIdentities([
+    {id:'claude/second',provider:'claude',identity:'Shared@Example.Invalid',enabled:true},
+    {id:'claude/third',provider:'claude',identity:'shared@example.invalid',enabled:true},
+    {id:'claude/off',provider:'claude',identity:'shared@example.invalid',enabled:false},
+    {id:'codex/third',provider:'codex',identity:'shared@example.invalid',enabled:true},
+    {id:'claude/empty',provider:'claude',identity:'',enabled:true},
+  ]);
+  assert.deepEqual(dupes.get('claude/second'),['claude/third']);
+  assert.deepEqual(dupes.get('claude/third'),['claude/second']);
+  assert.equal(dupes.has('claude/off'),false);
+  assert.equal(dupes.has('codex/third'),false);
 });
 test('history omission notices give actionable reasons while older pages stay ordinary',()=>{
   assert.equal(omissionNotice({omitted:{older:100,too_large:0}}),'');
