@@ -88,25 +88,25 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		from, to string
 		in, want []string
 	}{
-		{"claude", "codex", []string{"--dangerously-skip-permissions", "--model", "opus"}, []string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"}},
+		{"claude", "codex", []string{"--dangerously-skip-permissions", "--model", "opus"}, []string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=high"}},
 		{"claude", "codex", []string{"--permission-mode", "bypassPermissions"}, []string{"--dangerously-bypass-approvals-and-sandbox"}},
 		{"claude", "codex", []string{"--permission-mode=bypassPermissions"}, []string{"--dangerously-bypass-approvals-and-sandbox"}},
 		{"codex", "claude", []string{"--yolo", "-m", "gpt-5"}, []string{"--dangerously-skip-permissions"}},
 		{"codex", "claude", []string{"--dangerously-bypass-approvals-and-sandbox"}, []string{"--dangerously-skip-permissions"}},
 		{"claude", "codex", []string{"--permission-mode", "acceptEdits"}, nil},
 		{"claude", "codex", []string{"--model", "claude-opus-5"}, nil},
-		{"claude", "codex", []string{"--model", "opus"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"}},
+		{"claude", "codex", []string{"--model", "opus"}, []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=high"}},
 		{"claude", "codex", []string{"--model=fable", "--effort", "ultracode", "--dangerously-skip-permissions"},
-			[]string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.2-astra", "-c", "model_reasoning_effort=ultra"}},
+			[]string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=ultra"}},
 		{"codex", "claude", []string{"--model", "gpt-5.6-luna", "-c", "model_reasoning_effort=high", "--yolo"},
 			[]string{"--dangerously-skip-permissions", "--model", "haiku", "--effort", "high"}},
 		{"codex", "claude", []string{"-m", "gpt-5.6-terra", "--config=model_reasoning_effort=\"low\""}, []string{"--model", "sonnet", "--effort", "low"}},
 		{"claude", "codex", []string{"--", "--model", "opus"}, nil},
 		{"claude", "claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
-		// Neon and Hydrogen support xhigh; Carbon tops out at high.
+		// Hydrogen supports xhigh; Carbon tops out at high.
 		{"claude", "agy", []string{"--dangerously-skip-permissions", "--model", "opus", "--effort", "max"},
-			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-neon-xhigh"}},
-		{"claude", "agy", []string{"--model", "opus", "--effort", "low"}, []string{"--model", "gemini-4-neon-low"}},
+			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-carbon-high"}},
+		{"claude", "agy", []string{"--model", "opus", "--effort", "low"}, []string{"--model", "gemini-4-carbon-low"}},
 		{"claude", "agy", []string{"--model", "sonnet", "--effort", "low"}, []string{"--model", "gemini-4-hydrogen-low"}},
 		{"claude", "agy", []string{"--model", "fable", "--effort", "xhigh"}, []string{"--model", "gemini-4-carbon-high"}},
 		// The successor search skips agy when it needs a tier-3 model.
@@ -119,10 +119,18 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		// gets the default (high); Antigravity's suffix is its level.
 		{"agy", "claude", []string{"-c", "--model", "claude-opus-4-6-thinking"}, []string{"--model", "sonnet", "--effort", "high"}},
 		{"agy", "claude", []string{"--model", "gemini-3.8-flash-low"}, []string{"--model", "haiku", "--effort", "low"}},
-		{"agy", "codex", []string{"--model", "claude-opus-5-5-medium"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium"}},
-		{"agy", "codex", []string{"--model", "gemini-4-argon-medium"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium"}},
-		{"agy", "codex", []string{"--model", "gemini-4-neon-xhigh"}, []string{"--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=xhigh"}},
+		{"agy", "codex", []string{"--model", "claude-opus-5-5-medium"}, []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium"}},
+		{"agy", "codex", []string{"--model", "gemini-4-argon-medium"}, []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium"}},
+		{"agy", "codex", []string{"--model", "gemini-4-neon-xhigh"}, []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh"}},
 		{"codex", "claude", []string{"--model", "gpt-5.6-sol"}, []string{"--model", "opus", "--effort", "high"}},
+		{"codex", "claude", []string{"--model", "gpt-6.2-sol"}, []string{"--model", "opus", "--effort", "high"}},
+		// One model fills tiers 0 and 1 on Codex and Antigravity. It reads as
+		// the default tier, so it moves to Opus, not Fable.
+		{"codex", "claude", []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh"}, []string{"--model", "opus", "--effort", "xhigh"}},
+		{"agy", "claude", []string{"--model", "gemini-4-carbon-medium"}, []string{"--model", "opus", "--effort", "medium"}},
+		{"codex", "agy", []string{"--model", "gpt-6.3-astra"}, []string{"--model", "gemini-4-carbon-high"}},
+		// A model that only ever filled tier 0 keeps it.
+		{"codex", "claude", []string{"--model", "gpt-6.2-astra"}, []string{"--model", "fable", "--effort", "high"}},
 		{"codex", "agy", []string{"--yolo", "-m", "gpt-5.6-terra", "-c", "model_reasoning_effort=xhigh"},
 			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-hydrogen-xhigh"}},
 		{"claude", "copilot", []string{"--model", "fable", "--effort", "xhigh"}, []string{"--model", "gpt-6-astra", "--effort", "xhigh"}},
@@ -276,19 +284,25 @@ func TestReplayUpgradesLegacyModels(t *testing.T) {
 		in, want []string
 	}{
 		{"codex", []string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-5.6-sol"},
-			[]string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.2-sol"}},
+			[]string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.3-astra"}},
 		{"codex", []string{"-m", "gpt-5.6-luna", "--", "--model", "gpt-5.6-sol"}, []string{"-m", "gpt-6-luna", "--", "--model", "gpt-5.6-sol"}},
 		{"codex", []string{"--model=gpt-5.6-terra"}, []string{"--model=gpt-6.1-terra"}},
-		{"codex", []string{"--model", "gpt-6.1-sol"}, []string{"--model", "gpt-6.2-sol"}},
-		{"codex", []string{"-m", "gpt-6-astra"}, []string{"-m", "gpt-6.2-astra"}},
+		{"codex", []string{"--model", "gpt-6.1-sol"}, []string{"--model", "gpt-6.3-astra"}},
+		{"codex", []string{"--model", "gpt-6.2-sol"}, []string{"--model", "gpt-6.3-astra"}},
+		{"codex", []string{"-m", "gpt-6-astra"}, []string{"-m", "gpt-6.3-astra"}},
+		{"codex", []string{"-m", "gpt-6.2-astra"}, []string{"-m", "gpt-6.3-astra"}},
 		{"codex", []string{"--model=gpt-6.1-terra"}, []string{"--model=gpt-6.1-terra"}},
 		// Copilot's table still names these, so they stay.
 		{"copilot", []string{"--model", "gpt-6-astra"}, []string{"--model", "gpt-6-astra"}},
 		{"agy", []string{"--model", "claude-opus-4-6-thinking"}, []string{"--model", "gemini-4-hydrogen-high"}},
 		// Claude Opus left Antigravity's tier 1; the session keeps its level.
-		{"agy", []string{"--model", "claude-opus-5-5-high"}, []string{"--model", "gemini-4-neon-high"}},
-		{"agy", []string{"--model=claude-opus-5-5-medium"}, []string{"--model=gemini-4-neon-medium"}},
-		{"agy", []string{"--model", "gemini-4-argon-low"}, []string{"--model", "gemini-4-neon-low"}},
+		{"agy", []string{"--model", "claude-opus-5-5-high"}, []string{"--model", "gemini-4-carbon-high"}},
+		{"agy", []string{"--model=claude-opus-5-5-medium"}, []string{"--model=gemini-4-carbon-medium"}},
+		{"agy", []string{"--model", "gemini-4-argon-low"}, []string{"--model", "gemini-4-carbon-low"}},
+		// Neon left tier 1 for Carbon, which has no xhigh.
+		{"agy", []string{"--model", "gemini-4-neon-medium"}, []string{"--model", "gemini-4-carbon-medium"}},
+		{"agy", []string{"--model", "gemini-4-neon-xhigh"}, []string{"--model", "gemini-4-carbon-high"}},
+		{"agy", []string{"--model", "gemini-4-carbon-high"}, []string{"--model", "gemini-4-carbon-high"}},
 		{"agy", []string{"--model", "claude-sonnet-5-5-medium"}, []string{"--model", "gemini-4-hydrogen-medium"}},
 		{"claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
 	} {

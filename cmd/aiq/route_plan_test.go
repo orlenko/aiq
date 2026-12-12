@@ -80,7 +80,7 @@ func TestNativeRouteUsesAvailablePoolAndBindsTheLaunch(t *testing.T) {
 		t.Fatalf("expired login classified as %+v", got)
 	}
 	plan := route(0, "--supported", "claude,codex")
-	if plan.Provider != "codex" || plan.Account != "codex/invented" || plan.Model != tier.Models["codex"][1] || plan.Scope != "sol" {
+	if plan.Provider != "codex" || plan.Account != "codex/invented" || plan.Model != "gpt-6.3-astra" || plan.Scope != "astra" {
 		t.Fatalf("wrong route: %+v", plan)
 	}
 	account, err := st.GetAccount(plan.Account)

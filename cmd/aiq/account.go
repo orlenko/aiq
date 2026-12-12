@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -188,7 +189,9 @@ func (a *app) accountAgyModels(id string) error {
 		status := "available"
 		if !available[model] {
 			status = "unavailable"
-			missing = append(missing, model)
+			if !slices.Contains(missing, model) { // one model may fill two tiers
+				missing = append(missing, model)
+			}
 		}
 		fmt.Printf("tier %d  %-28s  %s\n", n, model, status)
 	}

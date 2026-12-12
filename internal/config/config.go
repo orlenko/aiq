@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -165,6 +166,12 @@ type Selection struct {
 	// usage included, has nothing left; earlier entries first. A provider
 	// still has to be allowed (auto.providers, --providers, long.fallback).
 	LastResort []string `toml:"last_resort"`
+	// Prefer lists providers auto tries first, earlier entries first, among
+	// accounts of the same cost class that can take the session: it goes
+	// before the quota score, so a preferred provider's account is used
+	// while it is eligible even when another's quota is closer to expiring.
+	// Empty ranks every provider by score alone.
+	Prefer []string `toml:"prefer"`
 }
 
 type Worker struct {
@@ -393,12 +400,13 @@ func Default() *Config {
 		WeeklyWeight:         5,
 		AutoResetCredits:     true,
 		LastResort:           []string{"copilot"},
+		Prefer:               []string{"codex"},
 	}
 	c.Worker = Worker{Retry: true, RetryMaxSeconds: 60}
 	c.Poll = Poll{IntervalSeconds: 300, TimeoutSeconds: 60}
 	c.Display.Labels = map[string]string{}
 	c.Daemon.Listen = "127.0.0.1:7379"
-	c.Long = Long{DrainPct: 4, Fallback: append([]string{}, Providers...), CheckIntervalSeconds: 30, IdleGraceSeconds: 20,
+	c.Long = Long{DrainPct: 4, Fallback: c.preferredFirst(), CheckIntervalSeconds: 30, IdleGraceSeconds: 20,
 		IdleRotatePct: 15, IdleRotateMinutes: 15, TmuxPrefix: "aiq"}
 	c.Telemetry.ClaudeStatusline = true
 	c.Telemetry.AgyStatusline = true
@@ -460,6 +468,11 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("%s: selection.last_resort: unknown provider %q; choose from %s", paths.ConfigFile(), name, ProviderList(", "))
 		}
 	}
+	for _, name := range c.Selection.Prefer {
+		if !KnownProvider(name) {
+			return nil, fmt.Errorf("%s: selection.prefer: unknown provider %q; choose from %s", paths.ConfigFile(), name, ProviderList(", "))
+		}
+	}
 	seen := map[string]bool{}
 	for _, h := range c.Fleet.Hosts {
 		if err := ValidFleetHost(h); err != nil {
@@ -494,7 +507,7 @@ func Load() (*Config, error) {
 		c.Long.DrainPct = 4
 	}
 	if len(c.Long.Fallback) == 0 {
-		c.Long.Fallback = append([]string{}, Providers...)
+		c.Long.Fallback = c.preferredFirst()
 	}
 	if c.Long.CheckIntervalSeconds <= 0 {
 		c.Long.CheckIntervalSeconds = 30
@@ -512,6 +525,25 @@ func Load() (*Config, error) {
 		c.Updates.IntervalHours = 24
 	}
 	return c, nil
+}
+
+// PreferRank is provider's position among the preferred providers, counting
+// from 0; a provider that is not one ranks after them all.
+func (c *Config) PreferRank(provider string) int {
+	for i, p := range c.Selection.Prefer {
+		if p == provider {
+			return i
+		}
+	}
+	return len(c.Selection.Prefer)
+}
+
+// preferredFirst is every provider, the preferred ones first: the takeover
+// order when long.fallback is not set.
+func (c *Config) preferredFirst() []string {
+	out := append([]string{}, Providers...)
+	sort.SliceStable(out, func(i, j int) bool { return c.PreferRank(out[i]) < c.PreferRank(out[j]) })
+	return out
 }
 
 // LastResortRank is provider's position among the last-resort providers,

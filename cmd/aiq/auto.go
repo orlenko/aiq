@@ -160,10 +160,11 @@ func (r autoRequest) args(provider string) []string {
 	return args
 }
 
-// Rank each provider with its model scope, then compare their quota scores.
-// Auto intentionally has no provider affinity: it spends the most perishable
-// eligible quota across every pool, keeping the requested tier on every retry.
-func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate) []selector.Ranked {
+// Rank each provider with its model scope, then compare across pools: cost
+// class first, then the preferred providers (selection.prefer, by prefer's
+// rank), then the quota score, so within a provider the most perishable
+// eligible quota is spent first. The requested tier is kept on every retry.
+func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate, prefer func(provider string) int) []selector.Ranked {
 	var ranked []selector.Ranked
 	byID := map[string]selector.Candidate{}
 	for provider, policy := range policies {
@@ -190,11 +191,17 @@ func rankAuto(policies map[string]selector.Policy, candidates []selector.Candida
 		}
 		ca, cb := byID[a.ID], byID[b.ID]
 		provider, _, _ := strings.Cut(a.ID, "/")
+		other, _, _ := strings.Cut(b.ID, "/")
 		if policies[provider].Mode == state.ModeWorker {
 			guarded := func(c selector.Candidate) bool { return c.InteractiveLeases > 0 && c.ResetCredits == 0 }
 			if guarded(ca) != guarded(cb) {
 				return !guarded(ca)
 			}
+		}
+		// Among accounts that can take the session, the provider preference
+		// outranks the score. Ineligible ones are only listed, by score.
+		if a.Eligible && prefer != nil && prefer(provider) != prefer(other) {
+			return prefer(provider) < prefer(other)
 		}
 		if a.ResetCreditReady != b.ResetCreditReady {
 			return a.ResetCreditReady
@@ -298,7 +305,7 @@ func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool, 
 	}
 	token := "pool-exhausted"
 	canWaitForQuota := false
-	for _, r := range rankAuto(policies, candidates) {
+	for _, r := range rankAuto(policies, candidates, a.cfg.PreferRank) {
 		if r.Eligible {
 			acc, err := a.st.GetAccount(r.ID)
 			if err != nil {

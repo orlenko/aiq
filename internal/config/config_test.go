@@ -110,3 +110,24 @@ func TestAutoProviders(t *testing.T) {
 		}
 	}
 }
+
+// selection.prefer defaults to Codex and sets the default takeover order;
+// an explicit long.fallback or an empty preference wins.
+func TestSelectionPrefer(t *testing.T) {
+	writeConfig(t, "version = 2\n")
+	c, err := Load()
+	if err != nil || strings.Join(c.Selection.Prefer, ",") != "codex" || strings.Join(c.Long.Fallback, ",") != "codex,claude,agy,copilot" {
+		t.Fatalf("defaults: prefer %v, fallback %v, %v", c.Selection.Prefer, c.Long.Fallback, err)
+	}
+	if c.PreferRank("codex") != 0 || c.PreferRank("claude") != 1 || c.PreferRank("agy") != 1 {
+		t.Errorf("ranks: codex %d, claude %d, agy %d", c.PreferRank("codex"), c.PreferRank("claude"), c.PreferRank("agy"))
+	}
+	writeConfig(t, "version = 2\n[selection]\nprefer = []\n[long]\nfallback = [\"agy\", \"claude\"]\n")
+	if c, err = Load(); err != nil || len(c.Selection.Prefer) != 0 || c.PreferRank("codex") != c.PreferRank("claude") || strings.Join(c.Long.Fallback, ",") != "agy,claude" {
+		t.Fatalf("explicit: prefer %v, fallback %v, %v", c.Selection.Prefer, c.Long.Fallback, err)
+	}
+	writeConfig(t, "version = 2\n[selection]\nprefer = [\"gemini\"]\n")
+	if _, err := Load(); err == nil {
+		t.Error("an unknown provider in selection.prefer must be refused")
+	}
+}
