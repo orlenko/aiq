@@ -427,6 +427,9 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Cleared so that an order the file sets is told from the default one:
+	// what is still empty after decoding is filled from the file's preference.
+	c.Long.Fallback = nil
 	md, err := toml.Decode(string(data), c)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", paths.ConfigFile(), err)
@@ -473,11 +476,6 @@ func Load() (*Config, error) {
 		if !KnownProvider(name) {
 			return nil, fmt.Errorf("%s: selection.prefer: unknown provider %q; choose from %s", paths.ConfigFile(), name, ProviderList(", "))
 		}
-	}
-	// The default takeover order follows the file's preference, not the
-	// default one Default() filled in before the file was read.
-	if !md.IsDefined("long", "fallback") {
-		c.Long.Fallback = c.preferredFirst()
 	}
 	seen := map[string]bool{}
 	for _, h := range c.Fleet.Hosts {
