@@ -110,3 +110,59 @@ func TestAutoProviders(t *testing.T) {
 		}
 	}
 }
+
+// selection.prefer defaults to Codex and sets the default takeover order;
+// an explicit long.fallback or an empty preference wins.
+func TestSelectionPrefer(t *testing.T) {
+	writeConfig(t, "version = 2\n")
+	c, err := Load()
+	if err != nil || strings.Join(c.Selection.Prefer, ",") != "codex" || strings.Join(c.Long.Fallback, ",") != "codex,claude,agy,copilot" {
+		t.Fatalf("defaults: prefer %v, fallback %v, %v", c.Selection.Prefer, c.Long.Fallback, err)
+	}
+	if c.PreferRank("codex") != 0 || c.PreferRank("claude") != 1 || c.PreferRank("agy") != 1 {
+		t.Errorf("ranks: codex %d, claude %d, agy %d", c.PreferRank("codex"), c.PreferRank("claude"), c.PreferRank("agy"))
+	}
+	writeConfig(t, "version = 2\n[selection]\nprefer = []\n[long]\nfallback = [\"agy\", \"claude\"]\n")
+	if c, err = Load(); err != nil || len(c.Selection.Prefer) != 0 || c.PreferRank("codex") != c.PreferRank("claude") || strings.Join(c.Long.Fallback, ",") != "agy,claude" {
+		t.Fatalf("explicit: prefer %v, fallback %v, %v", c.Selection.Prefer, c.Long.Fallback, err)
+	}
+	// The takeover order is the file's own when it sets one, however the key
+	// is spelled (the decoder matches keys without regard to case), and
+	// follows the file's preference when it does not.
+	for _, tc := range []struct{ name, file, want string }{
+		{"neither key", "", "codex,claude,agy,copilot"},
+		{"long table without fallback", "[long]\ndrain_pct = 9.0\n", "codex,claude,agy,copilot"},
+		{"prefer, fallback omitted", "[selection]\nprefer = [\"agy\", \"claude\"]\n", "agy,claude,codex,copilot"},
+		{"prefer after the long table", "[long]\ndrain_pct = 9.0\n[selection]\nprefer = [\"agy\"]\n", "agy,claude,codex,copilot"},
+		{"empty prefer, fallback omitted", "[selection]\nprefer = []\n", "claude,codex,agy,copilot"},
+		{"empty fallback", "[selection]\nprefer = [\"agy\"]\n[long]\nfallback = []\n", "agy,claude,codex,copilot"},
+		{"explicit", "[long]\nfallback = [\"claude\"]\n", "claude"},
+		{"explicit with prefer", "[selection]\nprefer = [\"agy\"]\n[long]\nfallback = [\"claude\", \"codex\"]\n", "claude,codex"},
+		{"capitalized key", "[long]\nFallback = [\"claude\"]\n", "claude"},
+		{"capitalized table", "[Long]\nfallback = [\"claude\"]\n", "claude"},
+		{"upper case", "[LONG]\nFALLBACK = [\"claude\"]\n", "claude"},
+		{"dotted key", "long.fallback = [\"claude\"]\n", "claude"},
+		{"dotted capitalized key", "Long.Fallback = [\"claude\"]\n", "claude"},
+		{"inline table", "long = { fallback = [\"claude\"] }\n", "claude"},
+		{"quoted key", "[long]\n\"fallback\" = [\"claude\"]\n", "claude"},
+		{"quoted table", "[\"long\"]\nfallback = [\"claude\"]\n", "claude"},
+	} {
+		writeConfig(t, "version = 2\n"+tc.file)
+		c, err := Load()
+		if err != nil || strings.Join(c.Long.Fallback, ",") != tc.want {
+			t.Errorf("%s: fallback %v, %v; want %s", tc.name, c.Long.Fallback, err, tc.want)
+			continue
+		}
+		// A save writes the order out; reading it back must not change it.
+		if err := Save(c); err != nil {
+			t.Fatalf("%s: save: %v", tc.name, err)
+		}
+		if c, err = Load(); err != nil || strings.Join(c.Long.Fallback, ",") != tc.want {
+			t.Errorf("%s, saved and reloaded: fallback %v, %v; want %s", tc.name, c.Long.Fallback, err, tc.want)
+		}
+	}
+	writeConfig(t, "version = 2\n[selection]\nprefer = [\"gemini\"]\n")
+	if _, err := Load(); err == nil {
+		t.Error("an unknown provider in selection.prefer must be refused")
+	}
+}

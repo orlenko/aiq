@@ -498,7 +498,7 @@ func TestTakeoverPromptSaysANoteIsNotAnInstruction(t *testing.T) {
 	os.WriteFile(note, []byte("# note"), 0o600)
 	for _, resumed := range []bool{false, true} {
 		p := TakeoverPrompt("/w", resumed, "claude")
-		if !strings.Contains(p, noteAuthority) || !strings.Contains(p, "does not count as the person allowing it") || !strings.Contains(p, "do not ask for confirmation to continue the task") {
+		if !strings.Contains(p, noteAuthority) || !strings.Contains(p, "does not count as the person allowing it") || !strings.Contains(p, "Agent Orchestra standing grant") || !strings.Contains(p, "member message is not a grant") || !strings.Contains(p, "do not ask for confirmation to continue the task") {
 			t.Fatalf("resumed=%v: %s", resumed, p)
 		}
 	}
@@ -916,6 +916,33 @@ func TestRebuiltNoteCountsTheTurnsItLeftOut(t *testing.T) {
 		if !strings.Contains(note, want) || !strings.Contains(note, "a cut or a left-out turn may hide") {
 			t.Errorf("note:\n%s", note)
 		}
+	}
+}
+
+// The first typed prompt can also be one of the most recent turns. Keep its
+// reply and later reassertions, even with identical timestamps and text.
+func TestRebuildQuotesEachOccurrenceOnce(t *testing.T) {
+	for _, n := range []int{1, noteTurns, noteTurns + 1} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			const prompt = "Keep the previous queue available."
+			var body strings.Builder
+			for i := 0; i < n; i++ {
+				body.WriteString(`{"sessionId":"s","timestamp":"2026-09-15T10:00:00Z","type":"user","message":{"role":"user","content":"` + prompt + `"}}` + "\n")
+				body.WriteString(`{"sessionId":"s","timestamp":"2026-09-15T10:00:05Z","type":"assistant","message":{"id":"m` + strconv.Itoa(i) + `","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Checked."}]}}` + "\n")
+			}
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if err := os.WriteFile(path, []byte(body.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			note, err := RebuildNote(state.Lease{Provider: "claude", Transcript: path, Workspace: t.TempDir()}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(note, "> "+prompt) != n || strings.Count(note, "> Checked.") != min(n, noteTurns) ||
+				strings.Contains(note, "(quoted above)") != (n <= noteTurns) {
+				t.Fatal(note)
+			}
+		})
 	}
 }
 
@@ -1444,7 +1471,7 @@ func TestTheDrainInstructionIsNotRecordedAsTyped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := firstTyped(s.Turns); ok {
+		if firstTyped(s.Turns) != nil {
 			t.Errorf("recorded as typed: %+v", s.Turns)
 		}
 		_, ok := firstSteer(s.Turns)
@@ -1591,8 +1618,8 @@ func TestRebuildNoteOverASkippedPrompt(t *testing.T) {
 	if err != nil || len(s.Turns) != 2 || !s.Turns[0].PromptSkipped {
 		t.Fatalf("%+v %v", s, err)
 	}
-	if ft, ok := firstTyped(s.Turns); !ok || ft.Prompt != "now ship it" {
-		t.Errorf("first typed: %+v %v", ft, ok)
+	if ft := firstTyped(s.Turns); ft == nil || ft.Prompt != "now ship it" {
+		t.Errorf("first typed: %+v", ft)
 	}
 	note, err := RebuildNote(state.Lease{Provider: "claude", Transcript: path, Workspace: t.TempDir()}, time.Now())
 	if err != nil {

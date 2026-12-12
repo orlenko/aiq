@@ -2,11 +2,13 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,11 +22,12 @@ import (
 	"github.com/orlenko/aiq/internal/provider/codex"
 	"github.com/orlenko/aiq/internal/quota"
 	"github.com/orlenko/aiq/internal/state"
+	"github.com/orlenko/aiq/internal/tier"
 )
 
 func cmdAccount(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: aiq account list|add|login|authorize|poll|label|order|enable|disable|rename|remove|use|next|import|link")
+		return fmt.Errorf("usage: aiq account list|add|login|authorize|poll|models|label|order|enable|disable|rename|remove|use|next|import|link")
 	}
 	a, err := openApp()
 	if err != nil {
@@ -72,6 +75,11 @@ func cmdAccount(args []string) error {
 		return a.accountAuthorize(rest[0])
 	case "poll":
 		return a.pollAndReport(rest...)
+	case "models":
+		if len(rest) != 1 || !strings.HasPrefix(rest[0], "agy/") {
+			return fmt.Errorf("usage: aiq account models agy/<name>")
+		}
+		return a.accountAgyModels(rest[0])
 	case "label":
 		if len(rest) < 2 {
 			return fmt.Errorf("usage: aiq account label <provider>/<name> <text>")
@@ -132,6 +140,65 @@ func cmdAccount(args []string) error {
 		return a.accountLink(rest[0], rest[1])
 	}
 	return fmt.Errorf("unknown account subcommand %q", sub)
+}
+
+// accountAgyModels checks the default tier IDs on one account without starting
+// a session. The diagnostic stays off the launch path.
+func (a *app) accountAgyModels(id string) error {
+	acc, err := a.st.GetAccount(id)
+	if err != nil {
+		return err
+	}
+	if acc.Provider != "agy" {
+		return fmt.Errorf("model catalog check requires an agy account")
+	}
+	agyCLI, err := a.agyProvider()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	env := agyCLI.Env(acc.Home, acc.Native, false)
+	// The launch trampoline still needs the router's config and state when
+	// Antigravity's HOME points at an account overlay.
+	env = append(proc.SanitizeEnv(env, "AIQ_CONFIG", "AIQ_DATA_DIR"),
+		"AIQ_CONFIG="+paths.ConfigFile(), "AIQ_DATA_DIR="+paths.DataDir())
+	cmd := providerCommandContext(ctx, "agy", []string{"models"}, env)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return fmt.Errorf("agy model catalog check timed out for %s", acc.ID)
+	}
+	if err != nil {
+		return fmt.Errorf("could not list agy models for %s: %w; verify the account login", acc.ID, err)
+	}
+	available := make(map[string]bool)
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if model, _, ok := strings.Cut(line, "\t"); ok {
+			available[strings.TrimSpace(model)] = true
+		}
+	}
+	if len(available) == 0 {
+		return fmt.Errorf("agy models returned no recognizable catalog entries for %s", acc.ID)
+	}
+	var missing []string
+	for n, model := range tier.Models["agy"] {
+		if model == "" {
+			continue
+		}
+		status := "available"
+		if !available[model] {
+			status = "unavailable"
+			if !slices.Contains(missing, model) { // one model may fill two tiers
+				missing = append(missing, model)
+			}
+		}
+		fmt.Printf("tier %d  %-28s  %s\n", n, model, status)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("agy account %s does not list %s", acc.ID, strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // loginModeFlags strips --device-auth and --browser from args. They pick

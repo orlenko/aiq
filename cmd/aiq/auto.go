@@ -160,10 +160,20 @@ func (r autoRequest) args(provider string) []string {
 	return args
 }
 
-// Rank each provider with its model scope, then compare their quota scores.
-// Auto intentionally has no provider affinity: it spends the most perishable
-// eligible quota across every pool, keeping the requested tier on every retry.
-func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate) []selector.Ranked {
+// Rank each provider with its model scope, then compare across pools: cost
+// class first, then the preferred providers (selection.prefer, earlier
+// entries first), then the quota score, so within a provider the most
+// perishable eligible quota is spent first. A nearly spent account (Low)
+// gets no preference: it competes on score like an unlisted provider's. The
+// requested tier is kept on every retry.
+func rankAuto(policies map[string]selector.Policy, candidates []selector.Candidate, prefer []string) []selector.Ranked {
+	preference := func(r selector.Ranked) int {
+		provider, _, _ := strings.Cut(r.ID, "/")
+		if i := slices.Index(prefer, provider); i >= 0 && !r.Low {
+			return i
+		}
+		return len(prefer)
+	}
 	var ranked []selector.Ranked
 	byID := map[string]selector.Candidate{}
 	for provider, policy := range policies {
@@ -198,6 +208,11 @@ func rankAuto(policies map[string]selector.Policy, candidates []selector.Candida
 		}
 		if a.ResetCreditReady != b.ResetCreditReady {
 			return a.ResetCreditReady
+		}
+		// Among accounts that can take the session, the provider preference
+		// outranks the score. Ineligible ones are only listed, by score.
+		if pa, pb := preference(a), preference(b); a.Eligible && pa != pb {
+			return pa < pb
 		}
 		if a.Score != b.Score {
 			return a.Score > b.Score
@@ -238,12 +253,13 @@ func (a *app) autoLongFallback(provider string, f runFlags) string {
 	return strings.Join(order, ",")
 }
 
-func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool) (state.Account, []string, error) {
+func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool, nativePlan bool) (state.Account, []string, error) {
 	now := time.Now()
 	policies := map[string]selector.Policy{}
 	var candidates []selector.Candidate
 	var notes []string
 	available, registered, tierless := 0, 0, 0
+	loginProblems := map[string]bool{}
 	allowed := a.autoProviders(f)
 	for _, provider := range allowed {
 		if _, err := a.binary(provider); err != nil {
@@ -264,6 +280,9 @@ func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool) 
 		for _, c := range cands {
 			if !tried[c.ID] {
 				candidates = append(candidates, c)
+				if c.Enabled && (!c.HasCredential || c.Unavailable != "") {
+					loginProblems[c.ID] = true
+				}
 			}
 		}
 		mf := f
@@ -293,19 +312,36 @@ func (a *app) selectAutoAccount(mode string, f runFlags, tried map[string]bool) 
 		return state.Account{}, notes, configErr("no-accounts", "no accounts registered for available providers")
 	}
 	token := "pool-exhausted"
-	for _, r := range rankAuto(policies, candidates) {
+	canWaitForQuota := false
+	for _, r := range rankAuto(policies, candidates, a.cfg.Selection.Prefer) {
 		if r.Eligible {
 			acc, err := a.st.GetAccount(r.ID)
 			if err != nil {
 				return state.Account{}, notes, err
 			}
-			a.st.TouchSelected(acc.ID, now.Unix())
+			if nativePlan {
+				if a.pool.UnreadableLogin(acc, now) != "" {
+					loginProblems[acc.ID] = true
+					continue
+				}
+			} else {
+				a.st.TouchSelected(acc.ID, now.Unix())
+			}
 			return acc, notes, nil
 		}
 		if strings.HasPrefix(r.Reason, "at worker cap") {
 			token = "at-worker-cap"
 		}
+		if !loginProblems[r.ID] && r.Reason != "disabled" {
+			canWaitForQuota = true
+		}
 		notes = append(notes, fmt.Sprintf("Skipping %s — %s", r.ID, r.Reason))
+	}
+	if nativePlan && len(loginProblems) > 0 && !canWaitForQuota {
+		return state.Account{}, nil, configErr("login-unavailable", "no usable sign-in on %s", joinOr(allowed))
+	}
+	if nativePlan && len(candidates) > 0 && !canWaitForQuota {
+		return state.Account{}, nil, configErr("no-accounts", "no enabled accounts on %s", joinOr(allowed))
 	}
 	return state.Account{}, notes, poolDry(token, "no eligible account on %s for model tier %d", joinOr(allowed), *f.modelTier)
 }

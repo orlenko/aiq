@@ -52,7 +52,10 @@ func TestAutoArguments(t *testing.T) {
 					want = []string{"--model", tier.Models[provider][tr], "--effort", level, "--yolo", "-p", r.prompt}
 				case "agy":
 					if effort > 3 {
-						level = "high"
+						level = "xhigh"
+						if tr < 2 { // Carbon tops out at high
+							level = "high"
+						}
 					}
 					// The level is the model name's suffix.
 					model := strings.TrimSuffix(tier.Models[provider][tr], "-high") + "-" + level
@@ -120,17 +123,18 @@ func TestModelFlagsExplicitProviders(t *testing.T) {
 	}
 }
 
-// Antigravity's tier 1 is its own Argon, on the account's main windows, so
-// spent "3p" Claude quota binds only tier 2.
 func TestModelFlagsAgyTiers(t *testing.T) {
 	for _, c := range []struct {
 		tier, effort int
-		model, scope string
+		model        string
 	}{
-		{1, 3, "gemini-4-argon-high", ""},
-		{1, 2, "gemini-4-argon-medium", ""},
-		{2, 3, "claude-sonnet-5-5-high", "3p"},
-		{3, 3, "gemini-3.8-flash-high", ""},
+		{0, 2, "gemini-4-carbon-medium"},
+		{0, 4, "gemini-4-carbon-high"},
+		{1, 2, "gemini-4-carbon-medium"},
+		{1, 3, "gemini-4-carbon-high"},
+		{1, 4, "gemini-4-carbon-high"},
+		{2, 3, "gemini-4-hydrogen-high"},
+		{2, 6, "gemini-4-hydrogen-xhigh"},
 	} {
 		n := c.tier
 		f, err := modelFlags("agy", runFlags{modelTier: &n, effort: c.effort})
@@ -140,15 +144,19 @@ func TestModelFlagsAgyTiers(t *testing.T) {
 		if got := strings.Join(f.rest, " "); got != "--model "+c.model {
 			t.Errorf("tier %d effort %d: args %q, want --model %s", c.tier, c.effort, got, c.model)
 		}
-		if f.modelScope != c.scope {
-			t.Errorf("tier %d: scope %q, want %q", c.tier, f.modelScope, c.scope)
+		if f.modelScope != "" {
+			t.Errorf("tier %d: scope %q, want shared quota", c.tier, f.modelScope)
 		}
+	}
+	n := 3
+	if _, err := modelFlags("agy", runFlags{modelTier: &n}); err == nil {
+		t.Error("accepted unsupported Antigravity tier 3")
 	}
 }
 
 // An explicit tier replaces the scope of the provider's default model: with
-// Antigravity set up for a Claude default and its "3p" quota spent, Argon and
-// Flash still launch, while Sonnet and the default itself are refused.
+// Antigravity set up for a Claude default and its "3p" quota spent, the
+// Gemini tiers still launch and the default is refused.
 func TestExplicitAgyTierOverridesDefaultScope(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "aiq")
@@ -160,9 +168,9 @@ func TestExplicitAgyTierOverridesDefaultScope(t *testing.T) {
 		flags []string
 		want  string // the model the fake agy must receive; "" when refused
 	}{
-		{"tier 1", []string{"--model-tier", "1", "--effort", "3"}, "gemini-4-argon-high"},
-		{"tier 3", []string{"--model-tier", "3", "--effort", "3"}, "gemini-3.8-flash-high"},
-		{"tier 2", []string{"--model-tier", "2", "--effort", "3"}, ""},
+		{"tier 0", []string{"--model-tier", "0", "--effort", "3"}, "gemini-4-carbon-high"},
+		{"tier 1", []string{"--model-tier", "1", "--effort", "3"}, "gemini-4-carbon-high"},
+		{"tier 2", []string{"--model-tier", "2", "--effort", "3"}, "gemini-4-hydrogen-high"},
 		{"no tier", nil, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -229,21 +237,21 @@ func TestAutoRanking(t *testing.T) {
 		{ID: "claude/a", Enabled: true, HasCredential: true, Windows: []state.Window{window("", 0), window("Fable", 100)}},
 		{ID: "codex/b", Enabled: true, HasCredential: true, Windows: []state.Window{window("", 50)}},
 	}
-	if got := rankAuto(policies, cands); got[0].ID != "codex/b" || !got[0].Eligible {
+	if got := rankAuto(policies, cands, nil); got[0].ID != "codex/b" || !got[0].Eligible {
 		t.Fatalf("Fable cap ignored: %+v", got)
 	}
 	p := policies["claude"]
 	p.ModelScope = "opus"
 	policies["claude"] = p
-	if got := rankAuto(policies, cands); got[0].ID != "claude/a" {
+	if got := rankAuto(policies, cands, nil); got[0].ID != "claude/a" {
 		t.Fatalf("Opus bound by Fable cap: %+v", got)
 	}
 	cands[0].WorkerLeases = 1
-	if got := rankAuto(policies, cands); got[0].ID != "codex/b" {
+	if got := rankAuto(policies, cands, nil); got[0].ID != "codex/b" {
 		t.Fatalf("worker cap ignored: %+v", got)
 	}
 	cands[1].CooldownUntil = now.Add(time.Hour).Unix()
-	for _, got := range rankAuto(policies, cands) {
+	for _, got := range rankAuto(policies, cands, nil) {
 		if got.Eligible {
 			t.Fatalf("exhausted pool: %+v", got)
 		}
@@ -269,11 +277,80 @@ func TestAutoRankingLastResortGoesLast(t *testing.T) {
 		{ID: "codex/low", Enabled: true, HasCredential: true, Windows: weekly(90, 100*time.Hour)},
 	}
 	var got []string
-	for _, r := range rankAuto(policies, cands) {
+	for _, r := range rankAuto(policies, cands, nil) {
 		got = append(got, r.ID)
 	}
 	if strings.Join(got, " ") != "codex/low claude/extra agy/main copilot/main" {
 		t.Fatalf("order: %v", got)
+	}
+}
+
+// A preferred provider's account goes first while it can take the session,
+// whatever the scores; cost class, the long drain floor and eligibility
+// still come before the preference.
+func TestAutoRankingPrefersConfiguredProvider(t *testing.T) {
+	now := time.Now()
+	prefer := config.Default().Selection.Prefer
+	if strings.Join(prefer, ",") != "codex" {
+		t.Fatalf("default preference: %v", prefer)
+	}
+	policies := map[string]selector.Policy{}
+	for _, p := range []string{"claude", "codex", "agy"} {
+		policies[p] = selector.Policy{Now: now, Mode: state.ModeInteractive, SwitchPct: 95, StaleAfter: 15 * time.Minute, WeeklyWeight: 5, FloorPct: 4}
+	}
+	weekly := func(used float64, resetIn time.Duration) []state.Window {
+		return []state.Window{{Kind: state.KindWeekly, UsedPct: used, ResetsAt: now.Add(resetIn).Unix(), ObservedAt: now.Unix()}}
+	}
+	order := func(cands []selector.Candidate, prefer []string) string {
+		var ids []string
+		for _, r := range rankAuto(policies, cands, prefer) {
+			ids = append(ids, r.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	// Claude's week ends in an hour with everything unspent, so it outscores Codex.
+	cands := []selector.Candidate{
+		{ID: "claude/soon", Enabled: true, HasCredential: true, Windows: weekly(0, time.Hour)},
+		{ID: "agy/main", Enabled: true, HasCredential: true, Windows: weekly(0, 2*time.Hour)},
+		{ID: "codex/slow", Enabled: true, HasCredential: true, Windows: weekly(50, 6*24*time.Hour)},
+	}
+	if got := order(cands, nil); got != "claude/soon agy/main codex/slow" {
+		t.Fatalf("by score alone: %s", got)
+	}
+	if got := order(cands, prefer); got != "codex/slow claude/soon agy/main" {
+		t.Fatalf("with the preference: %s", got)
+	}
+	// At the long drain floor the session would be moved straight off it.
+	cands[2].Windows = weekly(97, 6*24*time.Hour)
+	if got := order(cands, prefer); got != "claude/soon agy/main codex/slow" {
+		t.Fatalf("preferred account below the floor: %s", got)
+	}
+	// An interactive pick past switch_pct is nearly spent too: no preference,
+	// so it competes on score, as it would with no preference set.
+	for p, pol := range policies {
+		pol.FloorPct = 0
+		policies[p] = pol
+	}
+	if got, want := order(cands, prefer), order(cands, nil); got != want || strings.HasPrefix(got, "codex/") {
+		t.Fatalf("nearly spent preferred account: %s, by score %s", got, want)
+	}
+	cands[2].Windows = weekly(90, 6*24*time.Hour)
+	if got := order(cands, prefer); got != "codex/slow claude/soon agy/main" {
+		t.Fatalf("preferred account with quota to spare: %s", got)
+	}
+	// A reset credit that is ready to be earned still goes first.
+	credit := selector.Candidate{ID: "claude/credit", Enabled: true, HasCredential: true, Windows: weekly(98, 4*24*time.Hour), ResetCredits: 1, ResetCreditExpiry: now.Add(6 * time.Hour).Unix()}
+	if got := rankAuto(policies, append([]selector.Candidate{credit}, cands...), prefer); got[0].ID != "claude/credit" || !got[0].ResetCreditReady || got[1].ID != "codex/slow" {
+		t.Fatalf("ready reset credit against the preference: %+v", got)
+	}
+	cands[2].Windows = weekly(100, 6*24*time.Hour)
+	if got := rankAuto(policies, cands, prefer); got[0].ID != "claude/soon" || got[2].Eligible {
+		t.Fatalf("spent preferred account: %+v", got)
+	}
+	// A last resort stays last, preferred or not.
+	cands[2] = selector.Candidate{ID: "codex/slow", Enabled: true, HasCredential: true, LastResort: 1, Windows: weekly(50, 6*24*time.Hour)}
+	if got := order(cands, prefer); got != "claude/soon agy/main codex/slow" {
+		t.Fatalf("preferred last resort: %s", got)
 	}
 }
 
@@ -293,7 +370,7 @@ func TestAutoRankingDrainsReadyResetCredit(t *testing.T) {
 		{ID: "claude/fresh", Enabled: true, HasCredential: true, Windows: []state.Window{weekly(2, 7*24*time.Hour)}},
 		{ID: "codex/credit", Enabled: true, HasCredential: true, Windows: []state.Window{weekly(98, 4*24*time.Hour)}, ResetCredits: 1, ResetCreditExpiry: now.Add(30 * 24 * time.Hour).Unix()},
 	}
-	got := rankAuto(policies, cands)
+	got := rankAuto(policies, cands, nil)
 	if got[0].ID != "codex/credit" || !got[0].ResetCreditReady {
 		t.Fatalf("auto should drain the redeemable credit first: %+v", got)
 	}
@@ -410,10 +487,10 @@ func TestAutoEndToEnd(t *testing.T) {
 func TestAutoLongFallbackKeepsToTheProviders(t *testing.T) {
 	cfg := config.Default()
 	a := &app{cfg: cfg}
-	if got := a.autoLongFallback("claude", runFlags{}); got != "claude,claude,codex,agy,copilot" {
+	if got := a.autoLongFallback("claude", runFlags{}); got != "claude,codex,claude,agy,copilot" {
 		t.Errorf("no limit: %s", got)
 	}
-	if got := a.autoLongFallback("claude", runFlags{providers: []string{"claude", "codex"}}); got != "claude,claude,codex" {
+	if got := a.autoLongFallback("claude", runFlags{providers: []string{"claude", "codex"}}); got != "claude,codex,claude" {
 		t.Errorf("flag: %s", got)
 	}
 	cfg.Auto.Providers = []string{"codex"}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orlenko/aiq/internal/config"
 	"github.com/orlenko/aiq/internal/state"
 )
 
@@ -80,6 +81,28 @@ func TestWeeklyCapsSessionRemaining(t *testing.T) {
 	score, terms := Score(c, policy(state.ModeInteractive))
 	if score > 4 {
 		t.Fatalf("score %.2f should be capped by the 3%% weekly: %v", score, terms)
+	}
+}
+
+func TestDefaultWorkerUsesRemainingWeeklyQuota(t *testing.T) {
+	p := policy(state.ModeWorker)
+	p.WeeklyReservePct = config.Default().Selection.WeeklyReservePct
+	for _, tc := range []struct {
+		used     float64
+		resetIn  time.Duration
+		eligible bool
+	}{
+		{95, time.Hour, true},
+		{96, time.Hour, true},
+		{99.9, time.Hour, true},
+		{100, time.Hour, false},
+		{100, -time.Minute, true},
+	} {
+		c := cand("claude/example", win(state.KindWeekly, tc.used, tc.resetIn))
+		r := Rank(p, []Candidate{c})[0]
+		if r.Eligible != tc.eligible {
+			t.Errorf("used %g%%, reset in %s: eligible=%t (%s), want %t", tc.used, tc.resetIn, r.Eligible, r.Reason, tc.eligible)
+		}
 	}
 }
 

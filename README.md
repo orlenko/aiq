@@ -84,8 +84,9 @@ them, and running it again would apply its flags twice.
   `switch_pct`. The shim execs the CLI, so the lease follows its pid.
 - *Worker* (`claude -p`, `codex exec`, or a non-terminal stdout): scored
   per call, kept off accounts that carry an interactive session when an
-  alternative exists, capped at `max_workers_per_account`, and skipped on
-  accounts whose weekly remaining is at or below `weekly_reserve_pct`. The
+  alternative exists, and capped at `max_workers_per_account`. Workers can
+  use the last fraction of weekly quota by default. To save a percentage
+  for interactive sessions, set `weekly_reserve_pct` above zero. The
   worker runs as a child with its output tee'd; if the provider rejects it
   with a usage-limit message early (little output, or within seconds) and
   within `retry_max_seconds`, the account is benched and the same command
@@ -156,7 +157,7 @@ after the workspace:
   The permission bypass carries over in the successor's spelling
   (`--dangerously-skip-permissions` ↔
   `--dangerously-bypass-approvals-and-sandbox`), and so do a tier model
-  (`--model opus` ↔ `--model gpt-6.2-sol`, see the tier table below) and an
+  (`--model opus` ↔ `--model gpt-6.3-astra`, see the tier table below) and an
   effort level (`--effort high` ↔ `-c model_reasoning_effort=high`). Every
   other flag is provider-specific and dropped. Fallback order is
   `long.fallback`, less any provider with no model of the session's tier.
@@ -415,9 +416,12 @@ native account and does not build overlay homes for it:
 
 ```text
 aiq account add agy main       # registers ~/.gemini; opens the sign-in if it has none
-aiq run auto -p "fix the test" # may now land on agy/main when it has the most to spare
+aiq run auto -p "fix the test" # may now land on agy/main (after Codex, which auto prefers)
 aiq long agy                   # supervised like the others; moves to Claude or Codex when dry
 ```
+
+Run `aiq account models agy/main` to check which AIQ tier defaults are in the
+registered account's catalog. This diagnostic does not start a model turn.
 
 **Quota polls use the read-only usage command.** With agy 1.1.11 or newer,
 `agy -p "/usage" --output-format json` returns the quota buckets
@@ -884,7 +888,11 @@ aiq run auto --providers claude,codex   # only these pools
 `auto` ranks eligible accounts of every provider together (Claude, Codex,
 Antigravity, Copilot) using the quota score, worker reserve and concurrency
 limits, after the cost order (plan quota, then Claude extra usage, then the
-last-resort providers; see [Cost order](#cost-order-plan-extra-usage-last-resort)). It skips providers whose CLI is missing and providers with no model at
+last-resort providers; see [Cost order](#cost-order-plan-extra-usage-last-resort)).
+Within a cost class it takes a Codex account first while one is eligible
+(`selection.prefer`, default `["codex"]`; see
+[Provider preference](#provider-preference)), and goes by score among the
+rest. It skips providers whose CLI is missing and providers with no model at
 the requested tier. `--providers claude,codex` limits one launch to those
 pools; `auto.providers` in `config.toml` sets the default (empty means every
 provider), and the flag overrides it. A worker's retry and a long session's
@@ -908,42 +916,55 @@ requiring `-p`. For a supervised session that moves between accounts, use
 
 | Tier | Claude | Codex | Antigravity | Copilot |
 | --- | --- | --- | --- | --- |
-| 0 | Fable 5.1 (`fable`) | Astra 6.2 (`gpt-6.2-astra`) | — | Astra (`gpt-6-astra`) |
-| 1 (default for auto) | Opus 5.5 (`opus`) | Sol 6.2 (`gpt-6.2-sol`) | Gemini 4 Argon (`gemini-4-argon-high`) | Sol 5.6 (`gpt-5.6-sol`) |
-| 2 | Sonnet 5.5 (`sonnet`) | Terra 6.1 (`gpt-6.1-terra`) | Claude Sonnet 5.5 (`claude-sonnet-5-5-high`) | Terra (`gpt-5.6-terra`) |
-| 3 | Haiku 5.5 (`haiku`) | Luna 6 (`gpt-6-luna`) | Gemini 3.8 Flash (`gemini-3.8-flash-high`) | Luna (`gpt-5.6-luna`) |
+| 0 | Fable 5.1 (`fable`) | Astra 6.3 (`gpt-6.3-astra`) | Gemini 4 Carbon (`gemini-4-carbon-high`) | Astra (`gpt-6-astra`) |
+| 1 (default for auto) | Opus 5.5 (`opus`) | Astra 6.3 (`gpt-6.3-astra`) | Gemini 4 Carbon (`gemini-4-carbon-high`) | Sol 5.6 (`gpt-5.6-sol`) |
+| 2 | Sonnet 5.5 (`sonnet`) | Terra 6.1 (`gpt-6.1-terra`) | Gemini 4 Hydrogen (`gemini-4-hydrogen-high`) | Terra (`gpt-5.6-terra`) |
+| 3 | Haiku 5.5 (`haiku`) | Luna 6 (`gpt-6-luna`) | — | Luna (`gpt-5.6-luna`) |
 
-A tier is a class of model, the same on every provider, not a provider's own
-ranking of its models. Claude's aliases follow the newest model of each
-family; the other names are versions, current as of 2026-10-10 (Antigravity's
-Argon as of 2026-11-01, Codex's as of 2026-11-17), kept in
-`internal/tier/tier.go`. A model the table used to name (`gpt-6.1-sol`,
-`claude-opus-5-5-high`) keeps its tier, and a long
-session started on one is restarted on the tier's current model at its next
-same-provider takeover. Antigravity's Claude Opus stays available with an
-explicit `--model`, but a long session started that way moves to Argon at that
-takeover.
-Antigravity has no frontier model, so it has no tier 0: `aiq run auto
---model-tier 0` skips it, `aiq run agy --model-tier 0` is an error, and a long
-session on a tier-0 model never moves to it. Copilot serves the Codex models,
+A tier is a class of model, not a provider's own ranking of its models, with
+one exception: the default tier 1. Claude's is Opus, one step below its
+frontier model. Codex and Antigravity run their strongest model there too,
+so GPT-6.3 Astra and Gemini 4 Carbon fill both tier 0 and tier 1. Claude's
+aliases follow the newest model of each family. The versioned names live in
+`internal/tier/tier.go`. A model the table used to name keeps its tier on
+takeover. A same-provider takeover moves Sol 6.2 and the older Astra models
+to Astra 6.3, Neon, Argon or Claude Opus to Carbon, and Claude Sonnet 5.5 to
+Hydrogen, keeping the effort level where the new model has it (Neon at
+`xhigh` becomes Carbon at `high`).
+
+Because one model fills two tiers there, a session on GPT-6.3 Astra or
+Carbon counts as tier 1 when it moves to another provider: it lands on Opus,
+not Fable. That holds for a session started with `--model-tier 0` on Codex or
+Antigravity as well, and for a Fable session that moved to one of them and
+moves back. Start a session that must stay on Fable with
+`--providers claude`.
+
+Antigravity retires Gemini 3.8 Flash on November 30, 2026. With no tier-3
+model in the table, auto routing and long-session takeovers skip Antigravity
+for tier 3, including takeovers of old Gemini 3.8 Flash sessions. Carbon
+requires an eligible plan. Hydrogen is available on all plans. Check the
+models available to your account with `agy models`.
+[Antigravity model catalog](https://antigravity.google/docs/models)
+
+Copilot serves the Codex models,
 but no newer than the 5.6 generation below Astra; which of them an account may
 pick depends on its Copilot plan (on a Copilot Free login every named model
 was rejected as not available).
 
 The requested tier stays fixed during retries; aiq never silently downgrades it.
 Model-scoped quota windows bind only the selected model, so an exhausted Fable
-cap does not disqualify an otherwise eligible Opus account. On Antigravity the
-Gemini models share the account's main windows, including the Argon weekly
-one; Claude models there draw on separate "3p" windows, which bind only tier 2.
+cap does not disqualify an otherwise eligible Opus account. Antigravity's
+Gemini tiers share the account's main windows. Claude models selected directly
+in Antigravity draw on separate "3p" windows.
 
 | Effort | Claude | Codex | Antigravity | Copilot |
 | --- | --- | --- | --- | --- |
 | 1 | low | low | low | low |
 | 2 | medium | medium | medium | medium |
 | 3 | high | high | high | high |
-| 4 | xhigh | xhigh | high | xhigh |
-| 5 | max | max | high | max |
-| 6 | ultracode | ultra | high | max |
+| 4 | xhigh | xhigh | xhigh | xhigh |
+| 5 | max | max | xhigh | max |
+| 6 | ultracode | ultra | xhigh | max |
 
 Effort defaults to high (3) for `aiq run auto` and for a model a takeover
 translates; with an explicit provider, omitting it preserves the CLI default. Claude's sixth setting
@@ -951,20 +972,37 @@ means `xhigh` plus dynamic workflows, rather than a sixth model reasoning level;
 it requires Claude Code 2.1.203 or later. See the
 [Claude CLI reference](https://code.claude.com/docs/en/cli-reference).
 Model and client support still apply to each setting. Antigravity spells the
-level as the model name's suffix (`gemini-3.8-flash-low`), so a tier and an
-effort become one `--model`; the Pro models have no medium and take high.
+level as the model name's suffix (`gemini-4-neon-xhigh`), so a tier and an
+effort become one `--model`. Hydrogen supports `xhigh`. Carbon caps
+effort at `high`.
 
 Both shared options also work with an explicit provider, before `--`:
 
 ```bash
 aiq run claude --model-tier 0 --effort 6 -- -p "review this design"
 aiq run codex --model-tier 2 --effort 3 -- exec "fix the failing test"
+aiq long agy --model-tier 1 --effort 2
 ```
 
 Explicit providers keep their configured model when no tier is supplied.
 Do not combine a tier with `--model-scope` or a native model override; the tier
 sets both the model and its quota scope. Pass native named effort values after
 `--`, for example `aiq run claude -- --effort high -p "review this"`.
+
+For a native integration, run `aiq route --supported claude,codex,agy` in its
+workspace. The command selects aiq's default auto workhorse and writes one
+versioned JSON object. A successful route contains `version: 1`, `provider`,
+`account` and `model`, with `effort` and `scope` when applicable. The
+supported list intersects the configured auto providers. Add
+`--exclude provider/account` for each account that already refused the turn.
+
+Launch the returned account with
+`aiq run <provider> --mode interactive --account <account> --model-scope <scope> -- <native args>`.
+Use `none` for an absent scope. Apply the returned model and effort using the
+provider's native interface. The Antigravity model already includes its
+effort suffix. Route selection starts no agent and consumes no worker slot.
+It returns stable `error` tokens on failure, including `pool-exhausted` for
+unavailable quota and `login-unavailable` when sign-ins need attention.
 
 ## Recipes
 
@@ -1015,8 +1053,9 @@ aiq run auto
 ```
 
 When the question is "can I finish this session" rather than "which model
-do I want", let aiq decide. It picks the provider and account with the most
-quota about to expire, opens an interactive session on tier 1 (Opus or Sol)
+do I want", let aiq decide. It picks a Codex account while one has quota,
+otherwise the provider and account with the most quota about to expire,
+opens an interactive session on tier 1 (GPT-6.3 Astra, Opus or Carbon)
 with permission bypass on, and stays there for the session. Pin the tier for
 the session with `--model-tier`:
 
@@ -1198,6 +1237,30 @@ bounce it back. A long session on a last-resort provider moves back to
 such an account after `idle_rotate_minutes` of quiet. `aiq status` shows
 the balance and marks accounts running on extra usage `extra` and
 last-resort ones `last`.
+
+### Provider preference
+
+Inside a cost class, `auto` takes the providers in `selection.prefer`
+first, in the order listed (default `["codex"]`). The preference goes
+before the quota score: a Codex account with quota to spare is used even
+when another provider's quota is closer to expiring, and the score decides
+among Codex accounts and, once none is left, among the rest. It comes after
+eligibility, the cost order, the long-session drain floor, the rule that
+keeps workers off an account carrying an interactive session, and an
+account that is ready to earn its reset credit. A nearly spent account
+(past `switch_pct` for an interactive pick, at or below `drain_pct` for a
+long session) gets no preference and competes on score. Workers have no
+such mark; a worker sent to a Codex account in its last points is retried
+elsewhere when the provider rejects it. `aiq run <provider>` and the
+accounts inside one provider are ranked as before. Set `prefer = []` to
+rank every provider by score alone.
+
+A long session still moves to another account of its own provider first,
+since that resumes the conversation. After that it follows
+`long.fallback`. When the config file does not set it, that is the
+preferred providers, then the others. aiq writes the whole file whenever
+it saves a setting, so a file aiq has saved keeps the order it holds until
+you edit the line.
 
 ## Install
 
@@ -1472,7 +1535,7 @@ wrapper = ""
 interactive_policy = "sticky"   # sticky | score
 switch_pct = 95.0
 stale_after_seconds = 900
-weekly_reserve_pct = 5.0
+weekly_reserve_pct = 0.0
 max_workers_per_account = 3
 max_depth = 3
 min_hours = 0.25
@@ -1480,6 +1543,7 @@ weekly_weight = 5.0
 auto_reset_credits = true       # redeem a Codex or Claude reset credit when a holder is blocked
 extra_usage = false             # spend Claude prepaid extra usage once plan quota is gone everywhere
 last_resort = ["copilot"]       # providers used only after plan quota and extra usage
+prefer = ["codex"]              # providers auto takes first within a cost class; [] = by score alone
 
 [worker]
 retry = true
@@ -1504,7 +1568,7 @@ providers = ["claude", "codex"]  # pools auto may pick; empty = every provider
 
 [long]
 drain_pct = 4.0                 # ask for a handoff note at this much remaining
-fallback = ["claude", "codex", "agy"]  # takeover order after the session's own provider
+fallback = ["codex", "claude", "agy"]  # takeover order after the session's own provider
 check_interval_seconds = 30
 idle_grace_seconds = 20
 idle_rotate_pct = 15.0          # move a quiet session off an account this low (0 = off)

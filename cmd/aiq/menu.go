@@ -361,7 +361,7 @@ func (m *menu) hint(r menuRow) string {
 			for _, p := range config.Providers {
 				best = append(best, p+" "+now(p))
 			}
-			return fmt.Sprintf("aiq picks the account with the most quota to spare on any provider, and skips permission prompts. Best now: %s.", strings.Join(best, ", "))
+			return fmt.Sprintf("aiq picks the account: a preferred provider's while it has quota (selection.prefer), otherwise the one with the most to spare, and skips permission prompts. Best now: %s.", strings.Join(best, ", "))
 		case knownProvider(c.Agent):
 			return fmt.Sprintf("%s on a routed %s account. Best now: %s.", cliName(c.Agent), c.Agent, now(c.Agent))
 		default:

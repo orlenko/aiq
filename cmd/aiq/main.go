@@ -66,6 +66,8 @@ Launch (what the PATH shims call):
   aiq agy    [args...]
 
 Pool:
+  aiq route [--supported claude,codex,agy] [--exclude <provider>/<name>]…
+    Return a JSON route for a native integration, without launching an agent.
   aiq status [--json] [--refresh] [--explain] [--events N]
   aiq top                          live console view
   aiq asks                         what agents asked of you, still open
@@ -80,6 +82,7 @@ Pool:
   aiq account authorize claude/<name>      (re)mint the quota poll grant
   aiq account authorize codex/<name>       accept the account the home is logged in as
   aiq account poll [<provider>/<name>...]  poll now
+  aiq account models agy/<name>      check aiq's tier models against this account's catalog
   aiq account label <provider>/<name> <text>
   aiq account order [<provider>/<name>...]  display order (per provider column)
   aiq account rename <provider>/<name> <new-name> [--keep-home]
@@ -258,6 +261,8 @@ func main() {
 		}
 	case "claude", "codex", "agy":
 		err = cmdRun(cmd, append([]string{"--"}, args...))
+	case "route":
+		err = cmdRoute(args)
 	case "status":
 		err = cmdStatus(args)
 	case "leases":
