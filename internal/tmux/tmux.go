@@ -59,22 +59,16 @@ func PaneOf(name string) (string, error) {
 	return out, nil
 }
 
-// PaneAlive reports whether the pane exists and its process is running.
-// A tmux query that fails reads as "gone": the caller cannot tell that case
-// apart, so use PaneState where the difference matters.
-func PaneAlive(pane string) (exists bool, running bool) {
-	exists, running, _ = PaneState(pane)
-	return exists, running
-}
-
 // errNoPane refuses an empty pane id. tmux reads an empty target as the
 // current pane, which from outside tmux is the newest session's, so a
 // respawn there would end a pane that has nothing to do with the caller.
 var errNoPane = errors.New("no tmux pane given")
 
-// PaneState is PaneAlive with the query error kept. A failed query returns
-// (false, false, err), which is not the same as a pane that really died: a
-// caller that respawns on !running would be killing a healthy session.
+// PaneState reports whether the pane exists and its process is running. A
+// failed query returns (false, false, err), which is not the same as a pane
+// that really died: a caller that respawns on !running would be killing a
+// healthy session. tmux saying that the pane or its server is gone is an
+// answer, not a failure.
 //
 // tmux 3.7 answers display-message for a pane that no longer exists with
 // exit 0 and every format empty, so existence is read from #{pane_id}
@@ -85,6 +79,9 @@ func PaneState(pane string) (exists bool, running bool, err error) {
 	}
 	out, err := run("display-message", "-p", "-t", pane, "#{pane_id} #{pane_dead}")
 	if err != nil {
+		if s := err.Error(); strings.Contains(s, "can't find pane") || strings.Contains(s, "no server running") {
+			return false, false, nil
+		}
 		return false, false, err
 	}
 	id, dead, _ := strings.Cut(out, " ")
@@ -324,6 +321,16 @@ func Attach(name string) error {
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// KillPane ends one pane. Its window and session go with it only when it was
+// the last one there.
+func KillPane(pane string) error {
+	if pane == "" {
+		return errNoPane
+	}
+	_, err := run("kill-pane", "-t", pane)
+	return err
 }
 
 // Kill ends the session.

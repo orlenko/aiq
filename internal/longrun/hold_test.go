@@ -67,7 +67,7 @@ func newHoldPool(t *testing.T, codexTarget, claudeTarget bool) *holdPool {
 	cfg.Providers.Claude.ModelScope = ""
 	h := &holdPool{st: st, path: path}
 	h.s = &Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}, Logf: func(string, ...any) {}}
-	h.s.paneAlive = func(string) (bool, bool) { return true, true }
+	h.s.paneState = func(string) (bool, bool, error) { return true, true, nil }
 	h.s.move = func(l state.Lease, acc state.Account, _ time.Time) { h.moves = append(h.moves, acc.ID) }
 	return h
 }
