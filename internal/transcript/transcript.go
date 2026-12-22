@@ -218,17 +218,27 @@ func (s Session) Label() string {
 	if s.Title != "" {
 		return s.Title
 	}
+	if p := s.FirstPrompt(); p != "" {
+		return p
+	}
 	skipped := s.Skipped > 0
 	for _, t := range s.Turns {
-		if t.Prompt != "" && t.Source == Human {
-			return t.Prompt
-		}
 		skipped = skipped || t.PromptSkipped
 	}
 	if skipped {
 		return SkippedNote()
 	}
 	return "(no prompt)"
+}
+
+// FirstPrompt is the first prompt a person typed, "" when there is none to show.
+func (s Session) FirstPrompt() string {
+	for _, t := range s.Turns {
+		if t.Prompt != "" && t.Source == Human {
+			return t.Prompt
+		}
+	}
+	return ""
 }
 
 // Tools is the number of tool calls across the whole session.

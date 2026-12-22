@@ -31,6 +31,12 @@ type browser struct {
 	now     time.Time
 	bare    bool // the pick resumes without its launcher (b)
 
+	query   string // the filter (/), "" for none
+	editing bool   // the filter is being typed
+	notice  string
+	texts   []resumeText // what the filter reads, for each of all, once it is first used
+	hidden  int          // worker sessions left out that the filter would show
+
 	list []transcript.Session // what the session screen shows
 	view int
 	sel  int // selected session
@@ -55,10 +61,33 @@ func (b *browser) filter() {
 	if b.sel < len(b.list) {
 		keep = b.list[b.sel].ID
 	}
-	b.list = b.all
-	if !b.workers {
-		b.list = interactiveOnly(b.all)
+	terms := b.terms()
+	if len(terms) > 0 && b.texts == nil {
+		for i := range b.all {
+			b.texts = append(b.texts, newResumeText(&b.all[i]))
+		}
 	}
+	// Matches as typed come first, then close ones; each group stays newest first.
+	var list, near []transcript.Session
+	b.hidden = 0
+	for i, s := range b.all {
+		exact := true
+		if len(terms) > 0 {
+			var ok bool
+			if exact, ok = b.texts[i].match(terms); !ok {
+				continue
+			}
+		}
+		switch {
+		case s.Worker && !b.workers:
+			b.hidden++
+		case exact:
+			list = append(list, s)
+		default:
+			near = append(near, s)
+		}
+	}
+	b.list = append(list, near...)
 	b.sel, b.top = 0, 0
 	for i, s := range b.list {
 		if s.ID == keep {
@@ -78,12 +107,7 @@ func (b *browser) launcherOf(s *transcript.Session) string {
 	return ""
 }
 
-func (b *browser) hiddenWorkers() int {
-	if b.workers {
-		return 0
-	}
-	return len(b.all) - len(b.list)
-}
+func (b *browser) hiddenWorkers() int { return b.hidden }
 
 func (b *browser) current() *transcript.Session {
 	if b.sel < 0 || b.sel >= len(b.list) {
@@ -256,6 +280,8 @@ func (b *browser) handle(k keypress) (pick *transcript.Session, done bool) {
 					b.tsel = n - 1
 				}
 			}
+		case k.code == keyBack && b.query != "":
+			b.clearFilter()
 		case k.code == keyBack:
 			return nil, true
 		case k.r == 'a' || k.r == 'w':
@@ -356,6 +382,9 @@ func (b *browser) render() []line {
 	case viewTurn:
 		head, body, foot = b.renderTurn()
 	}
+	if b.notice != "" {
+		foot[len(foot)-1] = line{" " + b.notice, sgrYellow}
+	}
 	if b.confirm != "" {
 		foot = []line{{" " + b.confirmText, sgrYellow + sgrBold}}
 	}
@@ -380,6 +409,9 @@ func (b *browser) render() []line {
 
 func (b *browser) renderSessions() (head, body, foot []line) {
 	title := fmt.Sprintf(" aiq resume · %s · %d session%s", homeRel(b.dir), len(b.list), plural(len(b.list)))
+	if b.query != "" {
+		title += " · filter: " + b.query
+	}
 	if n := b.hiddenWorkers(); n > 0 {
 		title += fmt.Sprintf(" · %d worker%s hidden", n, plural(n))
 	}
@@ -394,7 +426,10 @@ func (b *browser) renderSessions() (head, body, foot []line) {
 	rows := b.h - len(head) - 2
 	if len(b.list) == 0 {
 		body = []line{{"   no sessions in this directory", sgrDim}}
-		if b.hiddenWorkers() > 0 {
+		if b.query != "" {
+			body[0].text = "   no session name or first prompt matches"
+		}
+		if b.hiddenWorkers() > 0 && !b.editing {
 			body = append(body, line{"   press a to show worker sessions", sgrDim})
 		}
 	}
@@ -414,18 +449,28 @@ func (b *browser) renderSessions() (head, body, foot []line) {
 		if s.Worker {
 			label = "[worker] " + label
 		}
-		text := fmt.Sprintf(" %s%-14s %s %5d %5d  %s", mark, whenLabel(s.Updated, b.now), pad(agentLabel(s), agentW), len(s.Turns), s.Tools(), label)
+		text := fmt.Sprintf(" %s%-14s %s %5d %5d  ", mark, whenLabel(s.Updated, b.now), pad(agentLabel(s), agentW), len(s.Turns), s.Tools())
+		if b.query != "" {
+			label = b.matchLabel(&s, label, b.w-cells(text))
+		}
+		text += label
 		if i == b.sel {
 			style = sgrReverse
 		}
 		body = append(body, line{text, style})
 	}
-	keys := " ↑↓ move · enter turns · " + b.resumeKeys() + " · a " + map[bool]string{true: "hide", false: "show"}[b.workers] + " workers · q quit"
+	keys := " ↑↓ move · enter turns · " + b.resumeKeys() + " · a " + map[bool]string{true: "hide", false: "show"}[b.workers] + " workers · / filter · q quit"
+	if b.query != "" {
+		keys = " ↑↓ move · enter turns · " + b.resumeKeys() + " · / edit filter · esc clear filter · q quit"
+	}
 	foot = []line{{}, {keys, sgrDim}}
 	if s := b.current(); s != nil {
 		if n, ok := b.live[s.ID]; ok {
 			foot[0] = line{" ● " + n.note, sgrGreen}
 		}
+	}
+	if b.editing {
+		foot = []line{{b.filterLine(), sgrCyan}, {" type to filter names and first prompts · ↑↓ move · enter keep · esc clear", sgrDim}}
 	}
 	return head, body, foot
 }
@@ -845,9 +890,9 @@ func (b *browser) run() (*transcript.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	out.WriteString("\x1b[?1049h\x1b[?25l")
+	out.WriteString(asksTerminalEnter)
 	restore := func() {
-		out.WriteString("\x1b[?25h\x1b[?1049l")
+		out.WriteString("\x1b[?2004l\x1b[?25h\x1b[?1049l")
 		term.Restore(int(in.Fd()), old)
 	}
 	defer restore()
@@ -866,18 +911,36 @@ func (b *browser) run() (*transcript.Session, error) {
 	}
 	resize()
 	b.draw(out)
+	// As in aiq asks, pasted text never acts as keys, and a lone Escape waits a moment for
+	// the rest of a sequence.
+	tokens := asksTokenizer{literal: true}
+	var escape, orphan <-chan time.Time
 	for {
+		var events []asksInput
 		select {
 		case <-winch:
 			resize()
+		case <-escape:
+			escape = nil
+			events = tokens.flush()
+			orphan = time.After(orphanWait)
+		case <-orphan:
+			orphan = nil
+			tokens.forget()
+			continue
 		case buf, ok := <-keys:
 			if !ok {
 				return nil, nil
 			}
-			for _, k := range parseKeys(buf) {
-				if pick, done := b.handle(k); done {
-					return pick, nil
-				}
+			events = tokens.feed(buf)
+			escape, orphan = nil, nil
+			if tokens.waiting() {
+				escape = time.After(escapeWait)
+			}
+		}
+		for _, e := range events {
+			if pick, done := b.input(e); done {
+				return pick, nil
 			}
 		}
 		b.draw(out)

@@ -525,6 +525,15 @@ with the agent's final reply for that turn. Enter on a turn shows it in full,
 and ←/→ move between turns. `r` resumes the selected session on an account
 the pool picks, with `claude --resume <id>` or `codex resume <id>`.
 
+Press `/` on the first screen to filter it by session name and first prompt as
+you type. Every word must match, in any order. Matches as typed come first, then
+close ones: a word with letters left out (`dply` for deploy, three letters or
+more) or with one typo (five or more). Enter keeps the filter and returns to the
+usual keys, so `r` resumes the selected session. Esc clears it. When the match is
+in a part of the prompt that does not fit, the row shows the text around it. The
+filter does not search later prompts or replies. `aiq long resume` and
+`aiq run auto resume` use the same screen.
+
 - A session is resumed through the launcher it ran under, so a `safe-claude`
   session goes back into the same nono sandbox. aiq records every launch
   (account, launcher, directory, arguments) in `state.db` before the CLI
