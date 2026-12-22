@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {documentBlocks} from './mod/markdown.js';
-import {Selection,groups,rowKey,sessionKey,localTime,mergeSessionRows,omissionNotice,quotaCountdown,quotaResetGrant,quotaMismatch,quotaDuplicateIdentities,quotaRenewals,collapseChains,matchRank,sortSessions,sessionDivider} from './mod/state.js';
+import {Selection,groups,rowKey,sessionKey,localTime,mergeSessionRows,omissionNotice,quotaCountdown,quotaResetGrant,quotaMismatch,quotaDuplicateIdentities,quotaRenewals,collapseChains,matchRank,matchOrder,sortSessions,sessionDivider} from './mod/state.js';
 import {Bridge,argsFor,decode,MAX_REPLY,matchesTarget,validTarget} from './mod/protocol.js';
 const host='3f0c9a1e5b7d24680aceb13579bdf024',revision='1'.repeat(64);
 const row=(id,session='first')=>({id:String(id),host,machine:null,revision,provider:'claude',conversation_id:session,workspace:'/invented/'+session,raised_at_ms:id,state:'open',first:{preview:'Question',bytes:8,truncated:false},latest:{preview:'Question',bytes:8,truncated:false}});
@@ -287,6 +287,8 @@ test('a whole phrase stands for its chain before a later match of the words',()=
   assert.deepEqual(collapseChains([r('b',2,false),r('c',3,false),r('a',1,false)]).map(x=>x.id),['c']);
   // An older aiq sends no flag and finds only whole phrases.
   assert.deepEqual([r('a',1),r('b',2,true),r('c',3,false),{id:'d'}].map(matchRank),[0,0,1,0]);
+  const near=(id,seq)=>{const x=r(id,seq,false);x.match.approximate=true;return x;};
+  assert.deepEqual(collapseChains([r('a',1,false),near('b',2)]).map(x=>x.id),['a']);
 });
 test('matches of the whole phrase come first, and the column sorts within each group',()=>{
   const hit=(id,updated_ms,exact)=>({id,updated_ms,match:{exact}});
@@ -294,6 +296,9 @@ test('matches of the whole phrase come first, and the column sorts within each g
   assert.deepEqual(order('updated_ms',true),['p5','p1','w9','w2']);
   assert.deepEqual(order('updated_ms',false),['p1','p5','w2','w9']);
   assert.deepEqual(order('id',true),['p5','p1','w9','w2']);
+  const near={id:'n7',updated_ms:7,match:{exact:false,approximate:true}},words=hit('w1',1,false),phrase=hit('p0',0,true);
+  assert.deepEqual(sortSessions([near,words,phrase],'updated_ms',true).map(r=>r.id),['p0','w1','n7']);
+  assert.deepEqual([[],[words],[near],[words,phrase],[words,near],[near,phrase]].map(matchOrder),['','','approximate only','exact phrases first','approximate last','exact phrases first, approximate last']);
   assert.deepEqual(sortSessions([{id:'a',updated_ms:1},{id:'b',updated_ms:2}],'updated_ms',true).map(r=>r.id),['b','a']);
 });
 test('chain fields decode only when well formed, and the chain read takes no anchor',()=>{
@@ -326,6 +331,7 @@ test('session search is a bounded literal UTF-8 argument and validates reader an
   const session={provider:'claude',id:'invented',cwd:'/demo',name:'Example',updated_ms:1};
   const read=match=>decode(JSON.stringify(envelope('sessions',{rows:[{...session,match}],window:{}})),'sessions');
   assert.deepEqual(read(match).data.rows[0].match,match);
+  assert.equal(read({...match,exact:false,approximate:true}).data.rows[0].match.approximate,true);
   assert.equal(read({...match,exact:false}).data.rows[0].match.exact,false);
-  for(const bad of [null,{}, {...match,anchor:'../bad'}, {...match,excerpt:7}, {...match,exact:'no'}])assert.throws(()=>read(bad));
+  for(const bad of [null,{}, {...match,anchor:'../bad'}, {...match,excerpt:7}, {...match,exact:'no'}, {...match,approximate:1}])assert.throws(()=>read(bad));
 });

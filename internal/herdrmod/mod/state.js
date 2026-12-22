@@ -7,8 +7,15 @@ export function mergeSessionRows(before,after) {
   return [...rows.values()];
 }
 // matchRank puts messages with the whole query as one phrase before those with only its
-// words. An aiq from before that distinction finds only whole phrases and sends no flag.
-export const matchRank = row => row.match?.exact===false ? 1 : 0;
+// words, and those that match only with a typo last. An aiq from before that distinction
+// finds only whole phrases and sends no flag.
+export const matchRank = row => row.match?.approximate ? 2 : row.match?.exact===false ? 1 : 0;
+// matchOrder says how the ranks among the rows are ordered.
+export function matchOrder(rows) {
+  const ranks=new Set(rows.map(matchRank));
+  if(ranks.size<2)return ranks.has(2)?"approximate only":"";
+  return [ranks.has(0)&&"exact phrases first",ranks.has(2)&&"approximate last"].filter(Boolean).join(", ");
+}
 // sortSessions orders rows by a column, within each match rank.
 export function sortSessions(rows,key,desc) {
   const direction=desc?-1:1;

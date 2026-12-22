@@ -800,14 +800,17 @@ In **Sessions**, typing filters the loaded rows. Press **Enter** or click
 an encoded command argument, so avoid searching for secrets. Search finds
 sessions where one message has every word you typed, in any order, ignoring
 case and line breaks. Put words in double quotes to match them as a phrase.
-Parts of words match; misspelled words do not. It covers the messages the
-reader shows, including older pages. Hidden setup records and tool output are
-excluded. A machine with an older aiq still finds only the literal text.
+Parts of words match. A word of five letters or more also matches with one
+letter wrong, missing, extra or swapped; such a match is marked
+**Approximate**. Quoted words, numbers and IDs match only as typed. It covers
+the messages the reader shows, including older pages. Hidden setup records and
+tool output are excluded. A machine with an older aiq does not find
+misspelled words.
 
 Results appear as the search progresses. Messages with everything you typed as
-one phrase come first; the chosen column sorts within each group. Select a row to see its excerpt or
-double-click to open the matching message. The live, asks and worker filters
-still apply. **Each session** shows separate hits in a rollover chain.
+one phrase come first and approximate matches last; the chosen column sorts
+within each group. Select a row to see its excerpt or double-click to open the
+matching message. The live, asks and worker filters still apply. **Each session** shows separate hits in a rollover chain.
 **Stop search** keeps results so far. **Clear** returns to the loaded rows.
 
 New interactive launches record their verified Herdr terminal. Claude can also
