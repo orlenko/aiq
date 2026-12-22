@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orlenko/aiq/internal/herdr"
 	"github.com/orlenko/aiq/internal/state"
+	"github.com/orlenko/aiq/internal/tmux"
 )
 
 func TestSwitchProviderPairs(t *testing.T) {
@@ -107,5 +109,50 @@ func TestSwitchWaitsForWrapUpEvenIfBlocked(t *testing.T) {
 	h.tick(t, l.ID)
 	if len(h.moves) > 0 {
 		t.Fatal("interrupted a new turn")
+	}
+}
+
+func TestSwitchPromptDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		hookFirst bool
+		want      string
+	}{
+		{"late draft", tmux.ErrPromptBusy, false, state.DrainSwitch},
+		{"draft racing hook", tmux.ErrPromptBusy, true, state.DrainSwitchWriting},
+		{"delayed acknowledgement", herdr.ErrSendUnconfirmed, false, state.DrainRequested},
+		{"hook before acknowledgement", herdr.ErrSendUnconfirmed, true, state.DrainSwitchWriting},
+		{"generation changed", herdr.ErrGenerationChanged, false, state.DrainNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHoldPool(t, true, true)
+			now := time.Now()
+			l := h.lease(t, func(l *state.Lease) {
+				l.SwitchTo, l.DrainManual = "claude", true
+				l.DrainAt = now.Unix()
+			})
+			if tc.hookFirst {
+				if ok, err := h.st.AdvanceSwitch(l, state.DrainSwitchWriting, now); err != nil || !ok {
+					t.Fatal("could not claim handoff", err)
+				}
+			}
+			h.s.promptResult(l, now, tc.err)
+			got, err := h.st.GetLease(l.ID)
+			if err != nil || got.Drain != tc.want || (tc.want != state.DrainNone && got.SwitchTo != "claude") {
+				t.Fatalf("wrong result: %v %+v", err, got)
+			}
+			if tc.want == state.DrainRequested {
+				h.s.evaluateSwitch(got, now.Add(time.Minute))
+				if ok, err := h.st.AdvanceSwitch(got, state.DrainSwitchWriting, now.Add(time.Minute)); err != nil || !ok {
+					t.Fatal("late hook lost its claim", err)
+				}
+			}
+			if tc.want == state.DrainSwitch {
+				if ok, err := h.st.AdvanceSwitch(got, state.DrainSwitchWriting, now); err != nil || !ok {
+					t.Fatal("next natural turn lost its handoff", err)
+				}
+			}
+		})
 	}
 }

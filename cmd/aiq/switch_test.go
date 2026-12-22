@@ -67,7 +67,7 @@ if [ "$AIQ_PROVIDER" = claude ]; then
 fi
 hook() { printf '{}' | "$SWITCH_ROOT/aiq" codex-hook "$1"; }
 hook sessionstart
-printf '> '
+printf '\n> '
 touch "$SWITCH_ROOT/started"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$SWITCH_ROOT/input"

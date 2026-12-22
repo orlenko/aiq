@@ -151,13 +151,19 @@ func (s *Supervisor) evaluateSwitch(l state.Lease, now time.Time) {
 	if _, ok := s.unchanged(l); !ok {
 		return
 	}
-	if err := terminal.PromptHandoff(l.Pane, l.PID); err != nil {
-		if errors.Is(err, tmux.ErrPromptBusy) {
-			// No keys were sent. Leave the request for the next natural
-			// turn boundary or a later tick with an empty prompt.
-			s.Pool.St.AdvanceSwitch(l, state.DrainSwitch, now)
-			return
-		}
+	s.promptResult(l, now, terminal.PromptHandoff(l.Pane, l.PID))
+}
+
+func (s *Supervisor) promptResult(l state.Lease, now time.Time, err error) {
+	switch {
+	case err == nil, errors.Is(err, herdr.ErrSendUnconfirmed):
+		// The hook can run after the terminal RPC times out. Keep the
+		// claim until the hook or the acknowledgement deadline wins.
+	case errors.Is(err, tmux.ErrPromptBusy):
+		// No Enter. A later stop hook or a fresh empty composer can
+		// still service the request. Never undo a concurrent hook.
+		s.Pool.St.AdvanceSwitch(l, state.DrainSwitch, now)
+	default:
 		s.cancelSwitch(l, now, "terminal could not accept the handoff prompt")
 	}
 }

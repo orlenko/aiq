@@ -290,7 +290,7 @@ func SelectPane(pane string) error {
 	return err
 }
 
-// ErrPromptBusy means no keys were sent. A later turn can still supply
+// ErrPromptBusy means Enter was withheld. A later turn can still supply
 // the note through its stop hook.
 var ErrPromptBusy = errors.New("tmux prompt is not empty")
 
@@ -328,12 +328,36 @@ func promptRow(row string, x int) (string, bool) {
 	return strings.TrimRight(string(visible), " "), true
 }
 
-// Inspect the cursor row and everything below it. A blank first line can
-// still have a draft on a later line. A full-width rule ends the composer.
-// With no rule, only blank rows and a faint footer are safe.
-func composer(screen string, width, x int) (string, bool) {
-	first, below, _ := strings.Cut(screen, "\n")
-	for row := range strings.SplitSeq(below, "\n") {
+// Check both sides of the cursor. Continuations can contain what looks
+// like a prompt, and a blank first line can have draft text below it.
+func composer(screen string, width, x, y int) (string, bool) {
+	rows := strings.Split(screen, "\n")
+	if y < 0 || y >= len(rows) {
+		return "", false
+	}
+	rule := func(row string) bool {
+		return strings.Trim(row, "─") == "" && strings.Count(row, "─") == width
+	}
+	// Require a blank row or a full-width separator above the prompt.
+	// Even across blank lines, reject an earlier prompt in the same block.
+	for i := y - 1; i >= 0; i-- {
+		line, ok := promptRow(rows[i], -1)
+		if !ok {
+			return "", false
+		}
+		if line == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if !rule(line) && (i == y-1 || strings.HasPrefix(trimmed, ">") ||
+			strings.HasPrefix(trimmed, "›") || strings.HasPrefix(trimmed, "❯")) {
+			return "", false
+		}
+		if !strings.HasPrefix(line, " ") {
+			break
+		}
+	}
+	for _, row := range rows[y+1:] {
 		line, ok := promptRow(row, 0)
 		if !ok {
 			return "", false
@@ -341,19 +365,21 @@ func composer(screen string, width, x int) (string, bool) {
 		if line == "" {
 			continue
 		}
-		if strings.Trim(line, "─") == "" && strings.Count(line, "─") == width {
+		if rule(line) {
 			break
 		}
 		return "", false
 	}
-	return promptRow(first, x)
+	return promptRow(rows[y], x)
 }
 
 func emptyPrompt(p string, x int) (string, bool) {
-	if x < 1 || x > 5 {
+	// Only a left-edge marker followed by one space. In particular, a
+	// quoted line in a multiline draft is indented by the composer.
+	if x != 2 {
 		return "", false
 	}
-	switch strings.TrimSpace(p) {
+	switch p {
 	case "›", "❯", ">":
 		return p, true
 	}
@@ -374,14 +400,14 @@ func SendPrompt(pane string, pid int, text string) error {
 		if before && x+len(text) >= width {
 			return "", 0, ErrPromptBusy
 		}
-		b, err := exec.Command("tmux", "-u", "capture-pane", "-e", "-p", "-t", pane, "-S", fmt.Sprint(y)).Output()
+		b, err := exec.Command("tmux", "-u", "capture-pane", "-e", "-p", "-t", pane).Output()
 		if err != nil {
 			return "", 0, err
 		}
 		if !before {
 			x = -1 // After typing, require the whole line including any faint text.
 		}
-		value, ok := composer(string(b), width, x)
+		value, ok := composer(string(b), width, x, y)
 		if !ok {
 			return "", 0, ErrPromptBusy
 		}
@@ -402,9 +428,11 @@ func SendPrompt(pane string, pid int, text string) error {
 	// moment before the Enter or the line stays in the composer.
 	time.Sleep(500 * time.Millisecond)
 	after, _, err := line(false)
-	body, found := strings.CutPrefix(after, prefix)
-	if err != nil || !found || strings.TrimSpace(body) != text {
-		return fmt.Errorf("tmux draft changed")
+	if err != nil {
+		return err
+	}
+	if after != prefix+" "+text {
+		return ErrPromptBusy
 	}
 	_, err = run("send-keys", "-t", pane, "Enter")
 	return err

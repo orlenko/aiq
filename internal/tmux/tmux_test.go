@@ -254,9 +254,9 @@ func TestSwitchPromptRefusesDraftOrChangedPane(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(`#!/bin/sh
 [ "$1" != "-u" ] || shift
 case "$1" in
-display-message) echo "%3 $CHILD 0 $MODE $X 0 80" ;;
+display-message) echo "%3 $CHILD 0 $MODE $X $Y 80" ;;
 capture-pane)
-  case " $* " in *" -E "*) echo "> "; exit 0;; esac
+  case " $* " in *" -E "*|*" -S "*) echo "> "; exit 0;; esac
   if [ -f "$MARKER" ]; then
     printf '> cue\n  second line\n'
   else
@@ -267,13 +267,21 @@ esac
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ pid, mode, x, screen string }{
-		{"41", "0", "2", "> "}, {"42", "1", "2", "> "},
-		{"42", "0", "10", "> my draft"}, {"42", "0", "2", "> my draft"},
-		{"42", "0", "2", "> \n  second line"},
-		{"42", "0", "2", "› \n\n  later line"},
-		{"42", "0", "2", "❯ \n  another line\n" + strings.Repeat("─", 80)},
+	for _, tc := range []struct{ pid, mode, x, y, screen string }{
+		{"41", "0", "2", "0", "> "}, {"42", "1", "2", "0", "> "},
+		{"42", "0", "10", "0", "> my draft"}, {"42", "0", "2", "0", "> my draft"},
+		{"42", "0", "2", "0", "> \n  second line"},
+		{"42", "0", "2", "0", "› \n\n  later line"},
+		{"42", "0", "2", "0", "❯ \n  another line\n" + strings.Repeat("─", 80)},
+		{"42", "0", "4", "1", "› earlier line\n  > "},
+		{"42", "0", "4", "0", "  ❯ "},
+		{"42", "0", "2", "1", "› earlier line\n> "},
+		{"42", "0", "2", "2", "❯ earlier line\n\n› "},
+		{"42", "0", "2", "2", "> earlier line\n  draft\n❯ "},
+		{"42", "0", "2", "3", "› earlier line\n  draft\n\n> "},
+		{"42", "0", "2", "5", "> "},
 	} {
+		t.Setenv("Y", tc.y)
 		t.Setenv("SCREEN", tc.screen)
 		t.Setenv("CHILD", tc.pid)
 		t.Setenv("MODE", tc.mode)
@@ -287,8 +295,9 @@ esac
 	}
 	// A continuation that appeared after typing must still block Enter.
 	t.Setenv("SCREEN", "> ")
-	if SendPrompt("%3", 42, "cue") == nil {
-		t.Fatal("submitted a new continuation")
+	t.Setenv("Y", "0")
+	if err := SendPrompt("%3", 42, "cue"); !errors.Is(err, ErrPromptBusy) {
+		t.Fatalf("must withhold Enter and keep the handoff pending, got %v", err)
 	}
 	if b, err := os.ReadFile(os.Getenv("MARKER")); err != nil || string(b) != "-l\n" {
 		t.Fatalf("expected only the literal cue, got %q, %v", b, err)
@@ -309,7 +318,7 @@ func TestSwitchPromptSuggestions(t *testing.T) {
 		"❯ \x1b[2mhint\x1b[22mdraft":                       false,
 		"❯ \x1b[2mdraft\x1b[0m more":                       false,
 	} {
-		line, safe := composer(row, 80, 2)
+		line, safe := composer(row, 80, 2, 0)
 		if _, ok := emptyPrompt(line, 2); (ok && safe) != want {
 			t.Errorf("prompt %q: got %t, want %t", row, ok, want)
 		}
