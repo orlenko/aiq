@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -371,6 +372,35 @@ func polled(u state.Usage, ok bool) bool {
 // accountNeeds is what it takes to bring one account back.
 type accountNeeds struct {
 	sync, login, grant, poll bool
+	targetIdentity           string
+}
+
+// claudeGrantLikelyWrong reports whether a Claude CLI-vs-grant identity
+// mismatch points at the poll grant rather than the CLI login: the CLI login
+// does not duplicate another account, and either the poll grant duplicates
+// another registered account or the account itself is named after the CLI's
+// email.
+func (a *app) claudeGrantLikelyWrong(acc state.Account, u state.Usage) bool {
+	accounts, err := a.st.ListAccounts(acc.Provider)
+	if err != nil {
+		return false
+	}
+	grantDup, cliDup := false, false
+	for _, other := range accounts {
+		if other.ID == acc.ID {
+			continue
+		}
+		if strings.EqualFold(other.Identity, acc.Identity) {
+			grantDup = true
+		}
+		if strings.EqualFold(other.Identity, u.CLIIdentity) {
+			cliDup = true
+		}
+	}
+	if cliDup {
+		return false
+	}
+	return grantDup || (strings.EqualFold(acc.Name, u.CLIIdentity) && !strings.EqualFold(acc.Name, acc.Identity))
 }
 
 func (a *app) checkAccount(r *doctorReport, acc state.Account, now time.Time, staleFix *doctorFix) {
@@ -399,6 +429,11 @@ func (a *app) checkAccount(r *doctorReport, acc state.Account, now time.Time, st
 		} else {
 			u, _, _ := a.st.GetUsage(acc.ID)
 			switch why := pool.CLILoginProblem(acc, u); {
+			case pool.CLIMismatch(acc.Identity, u) && a.claudeGrantLikelyWrong(acc, u):
+				need.targetIdentity = u.CLIIdentity
+				check(false, &need.grant, "%s: CLI logged in as %s, but quota poll grant belongs to %s — run: aiq account authorize %s", acc.ID, u.CLIIdentity, acc.Identity, shellQuote(acc.ID))
+			case pool.CLIMismatch(acc.Identity, u):
+				check(false, &need.login, "%s: %s (or, if the quota poll grant is the wrong account: aiq account authorize %s)", acc.ID, why, shellQuote(acc.ID))
 			case why != "":
 				check(false, &need.login, "%s: %s", acc.ID, why)
 			case !acc.Native && claude.HasToken(acc.Home):
@@ -490,7 +525,7 @@ func (a *app) planAccountFix(f *doctorFix, acc state.Account, need accountNeeds)
 	if acc.Provider != "claude" {
 		need.grant = false
 	}
-	who := acc.Identity
+	who := cmp.Or(need.targetIdentity, acc.Identity)
 	if who == "" {
 		who = "the account that belongs in " + acc.ID
 	}

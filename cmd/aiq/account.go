@@ -744,11 +744,17 @@ func (a *app) accountAuthorize(id string) error {
 // the authorization.
 func (a *app) adoptGrantIdentity(acc state.Account, u *claude.Usage) error {
 	id := acc.ID
+	usage, _, err := a.st.GetUsage(id)
+	if err != nil {
+		return err
+	}
+	// A successful usage request can still lack the separate profile
+	// response. Keep the saved grant for retry until the mismatch is proven
+	// resolved, including for accounts that the daemon does not poll.
+	if u.Identity == "" && pool.CLIMismatch(acc.Identity, usage) {
+		return fmt.Errorf("grant profile unavailable for %s; retry the saved grant poll", id)
+	}
 	if u.Identity != "" {
-		usage, _, err := a.st.GetUsage(id)
-		if err != nil {
-			return err
-		}
 		if usage.CLILogin == state.LoginIn && usage.CLIIdentity != "" && !strings.EqualFold(usage.CLIIdentity, u.Identity) {
 			fmt.Fprintf(os.Stderr, "WARNING: Claude Code in %s is logged in as %s but the poll grant belongs to %s. Redo one of them so they match: aiq account login %s / aiq account authorize %s\n",
 				id, usage.CLIIdentity, u.Identity, shellQuote(id), shellQuote(id))
