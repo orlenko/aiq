@@ -23,6 +23,9 @@ const maxMessage = 2 << 20
 const callTimeout = 4 * time.Second
 const coreTimeout = time.Second
 
+// pidWait is how long CurrentCore waits for the pid of a new terminal.
+const pidWait = 2 * time.Second
+
 // Core pins a terminal to one endpoint, persistent core identity and root
 // process. No operation uses core's focused-terminal default.
 type Core struct {
@@ -144,14 +147,24 @@ func CurrentCore() (Core, error) {
 		return c, errors.New("unsupported Herdr core protocol (tested with hc 0.1.20)")
 	}
 	c.ID = hello.Core.ID
-	var t coreTerminal
-	if err := exchange(c.Socket, "terminal.get", map[string]any{"terminal": c.Terminal}, &t, coreTimeout); err != nil {
-		return c, err
+	for until := time.Now().Add(pidWait); ; time.Sleep(20 * time.Millisecond) {
+		var t coreTerminal
+		if err := exchange(c.Socket, "terminal.get", map[string]any{"terminal": c.Terminal}, &t, coreTimeout); err != nil {
+			return c, err
+		}
+		if t.State != "live" || t.Address != c.Terminal || t.PID < 0 {
+			return c, errors.New("Herdr terminal is not live")
+		}
+		if t.PID > 0 {
+			c.PID = t.PID
+			break
+		}
+		// The core makes a terminal live before it hears which process runs
+		// there, and a program started with it can ask first.
+		if time.Now().After(until) {
+			return c, errors.New("Herdr has not reported this terminal's process; try again")
+		}
 	}
-	if t.State != "live" || t.Address != c.Terminal || t.PID <= 0 {
-		return c, errors.New("Herdr terminal is not live")
-	}
-	c.PID = t.PID
 	ours, err := processTTY(os.Getpid())
 	if err != nil {
 		return c, err
