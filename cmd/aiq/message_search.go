@@ -112,11 +112,12 @@ func (q messageQuery) matchTypos(text string) (excerpt string, ok bool) {
 
 // misspelled is the first word of the text that is one typo away from word, or "". From
 // seven letters on, the typo may be in how a longer word starts (migratoin in migrations).
+// Only as much of a word is kept as tells: text without spaces is one very long word.
 func misspelled(lower, word string) string {
 	p := []rune(word)
 	var w []rune
-	start, found := 0, ""
-	check := func(end int) bool {
+	start, end, found := 0, 0, ""
+	check := func() bool {
 		if len(w) >= len(p)-1 && oneTypo(p, w) && (len(p) >= 7 || oneTypo(w, p)) {
 			found = lower[start:end]
 		}
@@ -128,12 +129,15 @@ func misspelled(lower, word string) string {
 			if len(w) == 0 {
 				start = i
 			}
-			w = append(w, r)
-		} else if len(w) > 0 && check(i) {
+			if len(w) < len(p)+2 {
+				w = append(w, r)
+				end = i + utf8.RuneLen(r)
+			}
+		} else if len(w) > 0 && check() {
 			return found
 		}
 	}
-	check(len(lower))
+	check()
 	return found
 }
 

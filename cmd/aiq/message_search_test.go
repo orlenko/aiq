@@ -70,6 +70,18 @@ func TestMessageQueryTypos(t *testing.T) {
 	}
 }
 
+// Text without spaces is one long word, and the mod refuses an excerpt over 2048 bytes.
+func TestMessageQueryTypoInALongWord(t *testing.T) {
+	long := strings.Repeat("東", 3000)
+	excerpt, ok := newMessageQuery("migratoin").matchTypos("the migration" + long + " ran")
+	if !ok || !strings.Contains(excerpt, "the migration") || len(excerpt) > 2048 || !utf8.ValidString(excerpt) {
+		t.Errorf("%d bytes, ok %v", len(excerpt), ok)
+	}
+	if _, ok := newMessageQuery("deplyo").matchTypos("deploy" + long); ok {
+		t.Error("a short word matched the start of a long one")
+	}
+}
+
 func TestMessageQueryExcerpt(t *testing.T) {
 	far := strings.Repeat("filler ", 40)
 	excerpt, _, ok := newMessageQuery("zebra apple tree").match("an apple tree " + far + "one zebra")
