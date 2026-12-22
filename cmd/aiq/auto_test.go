@@ -70,7 +70,8 @@ func TestAutoArguments(t *testing.T) {
 		}
 	}
 	f, r, err := parseAutoFlags(nil)
-	if err != nil || *f.modelTier != 1 || f.effort != tier.DefaultEffort || r.print {
+	r.applyDefaults(&f, config.Default().Worker)
+	if err != nil || *f.modelTier != 1 || f.effort != 3 || r.print {
 		t.Fatalf("defaults: %+v %+v %v", f, r, err)
 	}
 	f, _, err = parseAutoFlags([]string{"--providers", "codex,claude", "-p", "x"})
@@ -111,7 +112,7 @@ func TestModelFlagsExplicitProviders(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		f := parseRunFlags([]string{"--model-tier=0", "--effort", "6", "--", "--", "--model=literal prompt"})
 		got, err := modelFlags(provider, f)
-		if err != nil || got.modelScope != map[string]string{"claude": "fable", "codex": "astra"}[provider] {
+		if err != nil || got.modelScope != map[string]string{"claude": "opus", "codex": "astra"}[provider] {
 			t.Fatalf("%+v %v", got, err)
 		}
 		for _, rest := range [][]string{{"--model", "other"}, {"--model=other"}, {"--effort", "low"}} {
@@ -290,10 +291,7 @@ func TestAutoRankingLastResortGoesLast(t *testing.T) {
 // still come before the preference.
 func TestAutoRankingPrefersConfiguredProvider(t *testing.T) {
 	now := time.Now()
-	prefer := config.Default().Selection.Prefer
-	if strings.Join(prefer, ",") != "codex" {
-		t.Fatalf("default preference: %v", prefer)
-	}
+	prefer := []string{"codex"}
 	policies := map[string]selector.Policy{}
 	for _, p := range []string{"claude", "codex", "agy"} {
 		policies[p] = selector.Policy{Now: now, Mode: state.ModeInteractive, SwitchPct: 95, StaleAfter: 15 * time.Minute, WeeklyWeight: 5, FloorPct: 4}
@@ -313,6 +311,9 @@ func TestAutoRankingPrefersConfiguredProvider(t *testing.T) {
 		{ID: "claude/soon", Enabled: true, HasCredential: true, Windows: weekly(0, time.Hour)},
 		{ID: "agy/main", Enabled: true, HasCredential: true, Windows: weekly(0, 2*time.Hour)},
 		{ID: "codex/slow", Enabled: true, HasCredential: true, Windows: weekly(50, 6*24*time.Hour)},
+	}
+	if got := order(cands, config.Default().Selection.Prefer); got != "claude/soon codex/slow agy/main" {
+		t.Fatalf("default preference: %s", got)
 	}
 	if got := order(cands, nil); got != "claude/soon agy/main codex/slow" {
 		t.Fatalf("by score alone: %s", got)
@@ -408,15 +409,18 @@ func TestAutoEndToEnd(t *testing.T) {
 		code                  int
 		configProviders       []string // auto.providers
 		flagProviders         string   // --providers
+		useDefaults           bool
 	}{
-		{"claude available", 0, 100, false, "claude", 0, nil, ""},
-		{"codex available", 100, 0, false, "codex", 0, nil, ""},
-		{"both dry", 100, 100, false, "", 75, nil, ""},
-		{"retry across providers", 0, 50, true, "codex", 0, nil, ""},
-		{"flag leaves out the emptier pool", 0, 50, false, "codex", 0, nil, "codex"},
-		{"config leaves out the emptier pool", 0, 50, false, "codex", 0, []string{"codex"}, ""},
-		{"flag overrides config", 50, 0, false, "claude", 0, []string{"codex"}, "claude"},
-		{"no retry outside the set", 0, 50, true, "", 75, nil, "claude"},
+		{"claude available", 0, 100, false, "claude", 0, nil, "", false},
+		{"codex available", 100, 0, false, "codex", 0, nil, "", false},
+		{"both dry", 100, 100, false, "", 75, nil, "", false},
+		{"retry across providers", 0, 50, true, "codex", 0, nil, "", false},
+		{"flag leaves out the emptier pool", 0, 50, false, "codex", 0, nil, "codex", false},
+		{"config leaves out the emptier pool", 0, 50, false, "codex", 0, []string{"codex"}, "", false},
+		{"flag overrides config", 50, 0, false, "claude", 0, []string{"codex"}, "claude", false},
+		{"no retry outside the set", 0, 50, true, "", 75, nil, "claude", false},
+		{"default worker retries on Terra", 0, 50, true, "codex", 0, nil, "", true},
+		{"default worker prefers Sonnet", 50, 0, false, "claude", 0, nil, "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -463,7 +467,10 @@ func TestAutoEndToEnd(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			args := []string{"run", "auto", "-p", "do this thing", "--model-tier", "0", "--effort", "6"}
+			args := []string{"run", "auto", "-p", "do this thing"}
+			if !tt.useDefaults {
+				args = append(args, "--model-tier", "0", "--effort", "6")
+			}
 			if tt.flagProviders != "" {
 				args = append(args, "--providers", tt.flagProviders)
 			}
@@ -482,7 +489,14 @@ func TestAutoEndToEnd(t *testing.T) {
 				t.Fatalf("exit %d want %d: %s", code, tt.code, out)
 			}
 			if tt.want != "" {
-				f, r, _ := parseAutoFlags([]string{"-p", "do this thing", "--model-tier", "0", "--effort", "6"})
+				f, r, _ := parseAutoFlags(args[2:])
+				r.applyDefaults(&f, cfg.Worker)
+				if tt.useDefaults {
+					model := map[string]string{"codex": "gpt-6.1-terra\n-c\nmodel_reasoning_effort=high", "claude": "sonnet\n--effort\nhigh"}
+					if !strings.Contains(string(out), model[tt.want]) {
+						t.Fatalf("lost the worker tier: %s", out)
+					}
+				}
 				f.rest = r.args(tt.want)
 				f, _ = modelFlags(tt.want, f)
 				want := tt.want + "/test\n" + strings.Join(f.rest, "\n") + "\n"
@@ -502,14 +516,60 @@ func TestAutoEndToEnd(t *testing.T) {
 func TestAutoLongFallbackKeepsToTheProviders(t *testing.T) {
 	cfg := config.Default()
 	a := &app{cfg: cfg}
-	if got := a.autoLongFallback("claude", runFlags{}); got != "claude,codex,claude,agy,copilot" {
+	if got := a.autoLongFallback("claude", runFlags{}); got != "claude,claude,codex,agy,copilot" {
 		t.Errorf("no limit: %s", got)
 	}
-	if got := a.autoLongFallback("claude", runFlags{providers: []string{"claude", "codex"}}); got != "claude,codex,claude" {
+	if got := a.autoLongFallback("claude", runFlags{providers: []string{"claude", "codex"}}); got != "claude,claude,codex" {
 		t.Errorf("flag: %s", got)
 	}
 	cfg.Auto.Providers = []string{"codex"}
 	if got := a.autoLongFallback("codex", runFlags{}); got != "codex,codex" {
 		t.Errorf("config: %s", got)
+	}
+}
+
+func TestAutoTierDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		worker int
+		want   string
+	}{
+		{nil, 3, "--model opus --effort high"},
+		{[]string{"--long"}, 0, "--model opus --effort high"},
+		{[]string{"--", "message"}, 2, "--model opus --effort high"},
+		{[]string{"-p", "task"}, 2, "--model sonnet --effort high"},
+		{[]string{"--print", "task"}, 0, "--model opus --effort xhigh"},
+		{[]string{"-p", "task"}, 3, "--model haiku --effort medium"},
+		{[]string{"-p", "task", "--model-tier=0"}, 3, "--model opus --effort xhigh"},
+		{[]string{"-p", "task", "--effort=1"}, 2, "--model sonnet --effort low"},
+	} {
+		f, r, err := parseAutoFlags(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.applyDefaults(&f, config.Worker{ModelTier: tc.worker})
+		got, err := modelFlags("claude", f)
+		if err != nil || strings.Join(got.rest, " ") != tc.want {
+			t.Errorf("%v, worker %d: got %v, %v", tc.args, tc.worker, got.rest, err)
+		}
+	}
+}
+
+func TestModelFlagsTierEffort(t *testing.T) {
+	for _, tc := range []struct{ provider, input, want string }{
+		{"claude", "", ""},
+		{"claude", "-- --model fable", "--model fable"},
+		{"claude", "--model-tier=0", "--model opus --effort xhigh"},
+		{"claude", "--model-tier=0 -- --effort low", "--model opus --effort low"},
+		{"claude", "--model-tier=3 -- --effort=high", "--model haiku --effort=high"},
+		{"codex", "--model-tier=3", "--model gpt-6-luna -c model_reasoning_effort=medium"},
+		{"codex", "--model-tier=1 -- -c model_reasoning_effort=low", "--model gpt-6.3-astra -c model_reasoning_effort=low"},
+		{"codex", "--model-tier=0 -- --config=model_reasoning_effort=low", "--model gpt-6.3-astra --config=model_reasoning_effort=low"},
+		{"agy", "--model-tier=0", "--model gemini-4-carbon-high"},
+	} {
+		got, err := modelFlags(tc.provider, parseRunFlags(strings.Fields(tc.input)))
+		if err != nil || strings.Join(got.rest, " ") != tc.want {
+			t.Errorf("%s %s: got %v, %v", tc.provider, tc.input, got.rest, err)
+		}
 	}
 }

@@ -316,8 +316,19 @@ func cmdRun(provider string, args []string) error {
 	if auto && ((mode == state.ModeWorker) != request.print || (mode == state.ModeLong && request.hasPrompt)) {
 		return configErr("bad-flags", "auto worker mode requires -p; auto interactive and long modes must omit -p")
 	}
+	if auto {
+		request.applyDefaults(&f, a.cfg.Worker)
+	}
 	if f.modelScope == "" && f.modelTier == nil {
 		f.modelScope = os.Getenv("AIQ_MODEL_SCOPE")
+		if f.long && f.modelScope == "" {
+			if scope, ok := longrun.ModelScope(provider, provider, f.rest); ok {
+				f.modelScope = scope
+				if scope == "" {
+					f.modelScope = "none"
+				}
+			}
+		}
 	}
 	if f.waitErr != nil {
 		return configErr("bad-flags", "%v", f.waitErr)
@@ -439,7 +450,7 @@ func cmdRun(provider string, args []string) error {
 		}
 		env := a.launchEnv(provider, acc, f.inheritAuthEnv, depth)
 		if provider == "claude" && f.effort > 0 {
-			// An explicit numeric flag takes precedence over inherited effort.
+			// An aiq effort setting takes precedence over inherited effort.
 			env = proc.SanitizeEnv(env, "CLAUDE_CODE_EFFORT_LEVEL")
 		}
 		if auto || mode != state.ModeWorker || attempts > 1 {

@@ -3,28 +3,21 @@
 // another.
 package tier
 
-// Models lists each provider's model for tiers 0 (strongest) to 3. A tier is
-// a class of model: 0 is the frontier (Fable, GPT-6.3 Astra, Gemini 4
-// Carbon), 1 the default workhorse, 2 the mid-size models (Sonnet, Terra,
-// Hydrogen), 3 the small fast ones (Haiku, Luna). An empty name means the
-// provider has no model of that class; aiq then skips the provider at that
-// tier rather than run an older model in its place.
+// Models lists each provider's model for tiers 0 to 3. Tiers 0 and 1
+// share a model on Claude, Codex and Antigravity. Their default efforts
+// differ where supported. Of reads a shared model as tier 1.
+// An empty name means the provider is skipped for that tier.
 //
-// Tier 1 is not the same class on every provider. Claude's is Opus, one
-// step below its frontier. Codex and Antigravity run their strongest model
-// there as well (owner decision, 2026-12-12), so one model fills their
-// tiers 0 and 1; Of reads such a model as tier 1.
-//
-// Claude's aliases follow the newest model of each family (Fable 5.1, Opus
-// 5.5, Sonnet 5.5, Haiku 5.5 as of 2026-10-10). The others name versions,
-// checked that day against `codex`'s model list, `agy models` and
+// Claude Code's aliases follow the current family (Opus and Sonnet 5.6,
+// Haiku 5.5 on 2026-12-21). The others name versions,
+// checked on 2026-10-10 against `codex`'s model list, `agy models` and
 // `copilot help config` (Codex again on 2026-11-17, Antigravity's CLI
 // catalog on 2026-11-30). gpt-6.3-astra was added on 2026-12-12, checked
 // against the model catalog built into codex-cli 0.177.3: it needs
 // codex-cli 0.177.0 or later, and 6.3 has no Sol, Terra or Luna. Update
 // them when a newer model of a class ships.
 var Models = map[string][4]string{
-	"claude": {"fable", "opus", "sonnet", "haiku"},
+	"claude": {"opus", "opus", "sonnet", "haiku"},
 	"codex":  {"gpt-6.3-astra", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},
 	// Antigravity retires 3.8 Flash without offering Flash-Lite in the CLI.
 	"agy": {"gemini-4-carbon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-high", ""},
@@ -32,7 +25,7 @@ var Models = map[string][4]string{
 	"copilot": {"gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
 }
 
-// Default is the tier auto uses when nobody names one.
+// Default is the interactive and long-session auto tier.
 const Default = 1
 
 // Legacy maps models a table once named to their tier, so sessions started
@@ -52,9 +45,8 @@ var Legacy = map[string]map[string]int{
 	},
 }
 
-// DefaultEffort is the effort level (high) aiq asks for when it picks a
-// model and nobody named a level.
-const DefaultEffort = 3
+// DefaultEffort gives each tier its portable level when none was requested.
+var DefaultEffort = [4]int{4, 3, 3, 2} // xhigh, high, high, medium
 
 // Scopes are the quota-scope names of the tiers, where they differ from the
 // model name. Antigravity's tier models all draw on the account's main
@@ -87,6 +79,11 @@ func Has(provider string, n int) bool {
 func Of(provider, model string) int {
 	if model == "" {
 		return -1
+	}
+	// Fable remains a native choice. It translates as tier 0 but is
+	// deliberately absent from Legacy so a Claude restart keeps Fable.
+	if provider == "claude" && model == "fable" {
+		return 0
 	}
 	if Models[provider][Default] == model {
 		return Default

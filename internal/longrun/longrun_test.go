@@ -103,6 +103,8 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		{"codex", "claude", []string{"-m", "gpt-5.6-terra", "--config=model_reasoning_effort=\"low\""}, []string{"--model", "sonnet", "--effort", "low"}},
 		{"claude", "codex", []string{"--", "--model", "opus"}, nil},
 		{"claude", "claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
+		{"claude", "codex", []string{"--model", "haiku"}, []string{"--model", "gpt-6-luna", "-c", "model_reasoning_effort=medium"}},
+		{"claude", "codex", []string{"--model", "opus", "--effort", "xhigh"}, []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh"}},
 		// Hydrogen supports xhigh; Carbon tops out at high.
 		{"claude", "agy", []string{"--dangerously-skip-permissions", "--model", "opus", "--effort", "max"},
 			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-carbon-high"}},
@@ -116,7 +118,7 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 			[]string{"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6-luna", "-c", "model_reasoning_effort=low"}},
 		{"agy", "codex", []string{"--model=gemini-3.1-pro-high"}, []string{"-c", "model_reasoning_effort=high"}}, // no tier: only the level carries
 		// A legacy table model keeps its tier; a tier model with no level
-		// gets the default (high); Antigravity's suffix is its level.
+		// gets the tier default; Antigravity's suffix is its level.
 		{"agy", "claude", []string{"-c", "--model", "claude-opus-4-6-thinking"}, []string{"--model", "sonnet", "--effort", "high"}},
 		{"agy", "claude", []string{"--model", "gemini-3.8-flash-low"}, []string{"--model", "haiku", "--effort", "low"}},
 		{"agy", "codex", []string{"--model", "claude-opus-5-5-medium"}, []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium"}},
@@ -130,7 +132,7 @@ func TestTranslateArgsCarriesThePermissionBypass(t *testing.T) {
 		{"agy", "claude", []string{"--model", "gemini-4-carbon-medium"}, []string{"--model", "opus", "--effort", "medium"}},
 		{"codex", "agy", []string{"--model", "gpt-6.3-astra"}, []string{"--model", "gemini-4-carbon-high"}},
 		// A model that only ever filled tier 0 keeps it.
-		{"codex", "claude", []string{"--model", "gpt-6.2-astra"}, []string{"--model", "fable", "--effort", "high"}},
+		{"codex", "claude", []string{"--model", "gpt-6.2-astra"}, []string{"--model", "opus", "--effort", "xhigh"}},
 		{"codex", "agy", []string{"--yolo", "-m", "gpt-5.6-terra", "-c", "model_reasoning_effort=xhigh"},
 			[]string{"--dangerously-skip-permissions", "--model", "gemini-4-hydrogen-xhigh"}},
 		{"claude", "copilot", []string{"--model", "fable", "--effort", "xhigh"}, []string{"--model", "gpt-6-astra", "--effort", "xhigh"}},
@@ -159,6 +161,7 @@ func TestReplayArgsDropsSessionSelection(t *testing.T) {
 		{"claude", []string{"-c", "--model", "opus"}, []string{"--model", "opus"}},
 		{"claude", []string{"--session-id=abc", "-r"}, nil},
 		{"claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
+		{"claude", []string{"--model", "fable"}, []string{"--model", "fable"}},
 		{"agy", []string{"--dangerously-skip-permissions", "--conversation", "abc"}, []string{"--dangerously-skip-permissions"}},
 		{"agy", []string{"--conversation=abc", "-c", "--model", "gemini-3.1-pro-high"}, []string{"--model", "gemini-3.1-pro-high"}},
 		{"agy", []string{"--continue", "--effort", "high"}, []string{"--effort", "high"}},
@@ -305,6 +308,7 @@ func TestReplayUpgradesLegacyModels(t *testing.T) {
 		{"agy", []string{"--model", "gemini-4-carbon-high"}, []string{"--model", "gemini-4-carbon-high"}},
 		{"agy", []string{"--model", "claude-sonnet-5-5-medium"}, []string{"--model", "gemini-4-hydrogen-medium"}},
 		{"claude", []string{"--model", "opus"}, []string{"--model", "opus"}},
+		{"claude", []string{"--model", "fable"}, []string{"--model", "fable"}},
 	} {
 		if got := replayArgs(c.provider, c.in); strings.Join(got, " ") != strings.Join(c.want, " ") {
 			t.Errorf("%s %v: got %v, want %v", c.provider, c.in, got, c.want)
@@ -623,7 +627,7 @@ func TestSuccessorFromExtraUsage(t *testing.T) {
 		cfg.Providers.Claude.ModelScope = ""
 		cfg.Selection.ExtraUsage = true
 		s := &Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}}
-		if _, _, blocked := s.headroom("claude/source", "claude", now); blocked {
+		if _, _, blocked := s.headroom(state.Lease{Provider: "claude"}, "claude/source", "claude", now); blocked {
 			t.Fatal("an account on spendable extra usage is not blocked")
 		}
 		got, err := s.successor(state.Lease{AccountID: "claude/source", Provider: "claude", Fallback: "claude"}, now)
@@ -635,5 +639,45 @@ func TestSuccessorFromExtraUsage(t *testing.T) {
 			t.Fatalf("plan %.0f%% used: got %q, %v; want %s", tc.planUsed, got.ID, err, tc.want)
 		}
 		st.Close()
+	}
+}
+
+func TestSuccessorUsesSelectedModelScope(t *testing.T) {
+	now := time.Now()
+	st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Default()
+	cfg.Providers.Claude.ModelScope = "fable"
+	s := &Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}}
+	for name, scope := range map[string]string{"a": "Fable", "b": "Opus"} {
+		id := "claude/" + name
+		if err := st.AddAccount(state.Account{ID: id, Provider: "claude", Name: name, Enabled: true, Native: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ReplaceWindows(id, "test", []state.Window{
+			{Key: "weekly", Kind: state.KindWeekly, UsedPct: 10, ResetsAt: now.Add(time.Hour).Unix(), ObservedAt: now.Unix()},
+			{Key: "weekly:" + scope, Kind: state.KindWeekly, Scope: scope, UsedPct: 100, ResetsAt: now.Add(time.Hour).Unix(), ObservedAt: now.Unix()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ provider, model, account, scope string }{
+		{"claude", "opus", "claude/a", "opus"},
+		{"claude", "fable", "claude/b", "fable"},
+		{"codex", "gpt-6.3-astra", "claude/a", "opus"},
+	} {
+		args, _ := json.Marshal([]string{"--model", tc.model})
+		l := state.Lease{Provider: tc.provider, AccountID: tc.provider + "/source", Args: string(args), Fallback: "claude"}
+		got, err := s.successor(l, now)
+		if err != nil || got.ID != tc.account {
+			t.Fatalf("%s: got %s, %v", tc.model, got.ID, err)
+		}
+		cmd := strings.Join(s.successorArgs(l, got, "", "", false, ""), " ")
+		if !strings.Contains(cmd, "--model-scope "+tc.scope+" ") || !strings.Contains(cmd, "--model "+tc.scope) {
+			t.Fatalf("%s: wrong successor command %s", tc.model, cmd)
+		}
 	}
 }

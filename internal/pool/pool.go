@@ -436,7 +436,7 @@ type View struct {
 	// WorkerCapacityByScope is the same figure per model scope: "none"
 	// (scoped windows ignored) plus every scope label seen in the provider's
 	// windows, lower-cased. A launcher sizing a tier-0 fleet reads
-	// worker_capacity_by_scope[provider]["fable"].
+	// worker_capacity_by_scope[provider]["opus"].
 	WorkerCapacityByScope map[string]map[string]int `json:"worker_capacity_by_scope"`
 }
 

@@ -380,14 +380,21 @@ func (m *menu) hint(r menuRow) string {
 	case "tier":
 		if c.Tier < 0 {
 			if c.Agent == "auto" || c.Session == "resume" {
-				return "Tier 1 unless you pick one: " + tierModels(1, "") + "."
+				return "Tier 1 (high effort by default) uses " + tierModels(tier.Default, "") + "."
 			}
 			return "The CLI's own model setting."
 		}
 		return fmt.Sprintf("Tier %d of 0 (strongest) to 3: %s.", c.Tier, tierModels(c.Tier, e.provider(c.Agent)))
 	case "effort":
 		if c.Effort == 0 {
-			return "The CLI's own default effort."
+			n := c.Tier
+			if n < 0 && (c.Agent == "auto" || c.Session == "resume") {
+				n = tier.Default
+			}
+			if n < 0 {
+				return "The CLI's own default effort."
+			}
+			return fmt.Sprintf("Tier %d requests %s effort where supported.", n, tier.Efforts["codex"][tier.DefaultEffort[n]-1])
 		}
 		var levels []string
 		for _, p := range config.Providers {
