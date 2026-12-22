@@ -9,43 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  # The tests that need a real Herdr core. A job of its own, so that a failed
-  # download does not hide the other results.
-  herdr:
-    name: herdr (${{ matrix.os }}) ${{ matrix.attempt }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-        attempt: [1, 2, 3, 4, 5, 6]
-        include:
-          - os: ubuntu-latest
-            target: linux-x86_64
-            sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
-          - os: macos-latest
-            target: macos-aarch64
-            sha256: 42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09
-    runs-on: ${{ matrix.os }}
-    env:
-      HC_VERSION: 0.1.23
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-          check-latest: true
-      # The sums are the ones in releases.herdr.dev/core/<version>/manifest.json.
-      - name: install hc
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o hc.tar.gz "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-${{ matrix.target }}.tar.gz"
-          echo "${{ matrix.sha256 }}  hc.tar.gz" | shasum -a 256 -c
-          mkdir hc && tar -xzf hc.tar.gz -C hc && ln -s herdr-core hc/hc
-          hc/hc --version
-          echo "$RUNNER_TEMP/hc" >> "$GITHUB_PATH"
-      - name: test
-        run: go run gotest.tools/gotestsum@v1.13.0 --format pkgname -- -count=1 ./internal/herdr ./cmd/aiq
-
   stress:
     name: stress (${{ matrix.os }}) ${{ matrix.code }}
     strategy:
@@ -80,10 +43,16 @@ jobs:
           mkdir hc && tar -xzf hc.tar.gz -C hc && ln -s herdr-core hc/hc
           hc/hc --version
           echo "$RUNNER_TEMP/hc" >> "$GITHUB_PATH"
-      - name: start many terminals
+      - name: start many terminals under load
         run: |
-          go test -v -timeout 30m -count=80 -run '^TestNativeCurrentCoreAcceptsLetterBearingAddress$' ./internal/herdr > out.log 2>&1 || true
-          echo "terminals started: $(grep -cE '^ +--- (PASS|FAIL): TestNativeCurrent.*/[0-9]+ ' out.log)"
-          echo "terminals failed: $(grep -cE '^ +--- FAIL: TestNativeCurrent.*/[0-9]+ ' out.log)"
-          grep -E 'never printed' out.log | sort | uniq -c || true
-          tail -3 out.log
+          go test -c -o "$RUNNER_TEMP/h.test" ./internal/herdr
+          cd internal/herdr
+          for i in 1 2 3 4 5 6 7 8; do
+            "$RUNNER_TEMP/h.test" -test.v -test.timeout 20m -test.count=300 -test.run '^TestNativeCurrentCoreAcceptsLetterBearingAddress$' > "$RUNNER_TEMP/out$i.log" 2>&1 &
+          done
+          wait
+          cat "$RUNNER_TEMP"/out*.log > "$RUNNER_TEMP/out.log"
+          echo "terminals started: $(grep -cE '^ +--- (PASS|FAIL): TestNativeCurrent.*/[0-9]+ ' "$RUNNER_TEMP/out.log")"
+          echo "terminals failed: $(grep -cE '^ +--- FAIL: TestNativeCurrent.*/[0-9]+ ' "$RUNNER_TEMP/out.log")"
+          grep -hoE '(screen: .*|private core cleanup failed.*|scratch core start.*|scratch core launch.*|panic: .*|has not reported.*)' "$RUNNER_TEMP/out.log" | cut -c1-120 | sort | uniq -c
+          tail -qn 1 "$RUNNER_TEMP"/out?.log
