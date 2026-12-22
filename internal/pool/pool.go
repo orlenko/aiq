@@ -96,6 +96,10 @@ func HasCredential(a state.Account) bool {
 
 var machineID string
 
+// ioreg is run by its path: a PATH without /usr/sbin would give this Mac a
+// second identity.
+const ioreg = "/usr/sbin/ioreg"
+
 // Hostname is this machine's identity as recorded in leases. It prefers a
 // stable machine id over os.Hostname, which on macOS changes with the network.
 func Hostname() string {
@@ -112,7 +116,7 @@ func Hostname() string {
 		machineID = strings.TrimSpace(string(data))
 		return machineID
 	}
-	if out, err := exec.Command("ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output(); err == nil {
+	if out, err := exec.Command(ioreg, "-rd1", "-c", "IOPlatformExpertDevice").Output(); err == nil {
 		if m := platformUUIDRe.FindSubmatch(out); m != nil {
 			machineID = string(m[1])
 			return machineID

@@ -32,7 +32,7 @@ func HostnameContext(parent context.Context) (string, error) {
 		machine: func() (io.ReadCloser, error) { return os.Open("/etc/machine-id") },
 		probe: func(ctx context.Context) ([]byte, error) {
 			return runIdentityProbe(ctx, func(child context.Context) *exec.Cmd {
-				return exec.CommandContext(child, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
+				return exec.CommandContext(child, ioreg, "-rd1", "-c", "IOPlatformExpertDevice")
 			})
 		}, hostname: os.Hostname,
 	})
