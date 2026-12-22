@@ -67,6 +67,7 @@ func (i *interrupted) installs(t *testing.T) string {
 func interrupt(t *testing.T) (*interrupted, int) {
 	t.Helper()
 	t.Setenv("AIQ_DATA_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir()) // the killed updater leaves its output file
 	prefix, bin := npmTree(t, "codex", "1.0.0")
 	i := &interrupted{bin: bin, state: t.TempDir()}
 	t.Setenv("NPM_STATE", i.state)
