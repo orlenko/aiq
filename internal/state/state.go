@@ -147,11 +147,14 @@ const (
 
 // Drain states of a long lease.
 const (
-	DrainNone      = ""          // running normally
-	DrainRequested = "requested" // daemon asked for a wrap-up; hook has not delivered it yet
-	DrainDraining  = "draining"  // wrap-up instruction delivered, agent is finishing
-	DrainReady     = "ready"     // agent finished its wrap-up turn; safe to respawn
-	DrainWaiting   = "waiting"   // wrapped up (or forced) and waiting for an account; a session not yet asked stays in DrainRequested
+	DrainNone          = ""               // running normally
+	DrainSwitchWriting = "switch-writing" // distinct phases keep older supervisors from applying normal fallback
+	DrainSwitchReady   = "switch-ready"
+	DrainSwitch        = "switch"    // directed handoff, before the hook or daemon requests the note
+	DrainRequested     = "requested" // daemon asked for a wrap-up; hook has not delivered it yet
+	DrainDraining      = "draining"  // wrap-up instruction delivered, agent is finishing
+	DrainReady         = "ready"     // agent finished its wrap-up turn; safe to respawn
+	DrainWaiting       = "waiting"   // wrapped up (or forced) and waiting for an account; a session not yet asked stays in DrainRequested
 )
 
 type Account struct {
@@ -311,6 +314,7 @@ type Lease struct {
 	// DrainManual marks a drain the user asked for (aiq long drain). The
 	// supervisor cancels its own drains when quota comes back, never these.
 	DrainManual bool
+	SwitchTo    string // one takeover only, independent of the saved fallback order
 	// PrevProvider and PrevSessionID name the session this one took over
 	// from, when aiq long started it fresh rather than resuming that session;
 	// PrevTranscript is that session's transcript. Once a hook reports this
@@ -391,7 +395,7 @@ func Open(path string) (*Store, error) {
 	db.Exec(`ALTER TABLE usage ADD COLUMN cli_login_error TEXT`)
 	for _, col := range []string{"workspace TEXT", "pane TEXT", "session_id TEXT", "provider TEXT", "fallback TEXT",
 		"drain TEXT", "drain_at INTEGER", "turn_started_at INTEGER", "turn_ended_at INTEGER", "takeover_of INTEGER",
-		"launcher TEXT", "transcript TEXT", "drain_manual INTEGER", "why TEXT",
+		"launcher TEXT", "transcript TEXT", "drain_manual INTEGER", "switch_to TEXT", "why TEXT",
 		"term_socket TEXT", "term_core TEXT", "term_address TEXT", "term_pid INTEGER",
 		"prev_provider TEXT", "prev_session_id TEXT", "prev_transcript TEXT"} {
 		db.Exec(`ALTER TABLE leases ADD COLUMN ` + col)
@@ -825,10 +829,10 @@ func (s *Store) AddLease(l Lease) (int64, error) {
 	}
 	cols := `id, account_id, pid, hostname, mode, cwd, depth, parent_account, root_id, args, started_at,
  workspace, pane, session_id, provider, fallback, drain, drain_at, takeover_of, launcher, drain_manual, transcript,
- prev_provider, prev_session_id, prev_transcript`
+ prev_provider, prev_session_id, prev_transcript, switch_to`
 	args := []any{want, l.AccountID, l.PID, l.Hostname, l.Mode, l.Cwd, l.Depth, l.ParentAccount, l.RootID, l.Args, l.StartedAt,
 		l.Workspace, l.Pane, l.SessionID, l.Provider, l.Fallback, l.Drain, l.DrainAt, l.TakeoverOf, l.Launcher, l.DrainManual, l.Transcript,
-		l.PrevProvider, l.PrevSessionID, l.PrevTranscript}
+		l.PrevProvider, l.PrevSessionID, l.PrevTranscript, l.SwitchTo}
 	if strings.HasPrefix(l.Pane, "herdr:") {
 		// Adoption must become visible conservatively busy in this INSERT.
 		cols += ", turn_started_at, turn_ended_at"
@@ -862,14 +866,14 @@ const leaseCols = `id, account_id, COALESCE(pid,0), COALESCE(hostname,''), COALE
 	depth, COALESCE(parent_account,''), COALESCE(root_id,0), COALESCE(args,''), COALESCE(started_at,0),
 	COALESCE(workspace,''), COALESCE(pane,''), COALESCE(session_id,''), COALESCE(provider,''), COALESCE(fallback,''),
 	COALESCE(drain,''), COALESCE(drain_at,0), COALESCE(turn_started_at,0), COALESCE(turn_ended_at,0), COALESCE(takeover_of,0),
-	COALESCE(launcher,''), COALESCE(transcript,''), COALESCE(drain_manual,0) != 0`
+	COALESCE(launcher,''), COALESCE(transcript,''), COALESCE(drain_manual,0) != 0, COALESCE(switch_to,'')`
 
 func scanLease(row interface{ Scan(...any) error }) (Lease, error) {
 	var l Lease
 	err := row.Scan(&l.ID, &l.AccountID, &l.PID, &l.Hostname, &l.Mode, &l.Cwd,
 		&l.Depth, &l.ParentAccount, &l.RootID, &l.Args, &l.StartedAt,
 		&l.Workspace, &l.Pane, &l.SessionID, &l.Provider, &l.Fallback,
-		&l.Drain, &l.DrainAt, &l.TurnStartedAt, &l.TurnEndedAt, &l.TakeoverOf, &l.Launcher, &l.Transcript, &l.DrainManual)
+		&l.Drain, &l.DrainAt, &l.TurnStartedAt, &l.TurnEndedAt, &l.TakeoverOf, &l.Launcher, &l.Transcript, &l.DrainManual, &l.SwitchTo)
 	return l, err
 }
 
@@ -1068,7 +1072,8 @@ func (s *Store) SetLeaseTranscript(id int64, path string) error {
 // DrainNone also forgets that the user asked for the drain.
 func (s *Store) SetLeaseDrain(id int64, drain string, now time.Time) error {
 	_, err := s.leaseExec(`UPDATE leases SET drain = ?, drain_at = ?,
-		drain_manual = CASE WHEN ? = '' THEN 0 ELSE drain_manual END WHERE id = ?`, id, drain, now.Unix(), drain)
+		drain_manual = CASE WHEN ? = '' THEN 0 ELSE drain_manual END
+		WHERE COALESCE(switch_to,'')='' AND id = ?`, id, drain, now.Unix(), drain)
 	return err
 }
 
@@ -1126,17 +1131,27 @@ func CleanLine(s string) string {
 // RequestDrainByUser starts a drain the supervisor must see through even if
 // the account's quota recovers.
 func (s *Store) RequestDrainByUser(id int64, now time.Time) error {
-	_, err := s.leaseExec(`UPDATE leases SET drain = ?, drain_at = ?, drain_manual = 1 WHERE id = ?`, id, DrainRequested, now.Unix())
-	return err
+	result, err := s.leaseExec(`UPDATE leases SET drain = ?, drain_at = ?, drain_manual = 1 WHERE COALESCE(switch_to,'')='' AND id = ?`, id, DrainRequested, now.Unix())
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.New("session changed or a provider switch is pending")
+	}
+	return nil
 }
 
 // MarkTurn records turn boundaries reported by hooks.
 func (s *Store) MarkTurn(id int64, started bool, now time.Time) error {
-	col := "turn_ended_at"
 	if started {
-		col = "turn_started_at"
+		// A new turn can begin in the same second the previous one ended.
+		// It also invalidates a switch note written before this prompt.
+		_, err := s.leaseExec(`UPDATE leases SET turn_ended_at=0, turn_started_at=?,
+			drain=CASE WHEN COALESCE(switch_to,'')!='' AND drain IN (?,?,?) THEN ? ELSE drain END
+			WHERE id=?`, id, now.Unix(), DrainSwitchReady, DrainReady, DrainWaiting, DrainSwitch)
+		return err
 	}
-	_, err := s.leaseExec(`UPDATE leases SET `+col+` = ? WHERE id = ?`, id, now.Unix())
+	_, err := s.leaseExec(`UPDATE leases SET turn_ended_at = ? WHERE id = ?`, id, now.Unix())
 	return err
 }
 

@@ -290,15 +290,48 @@ func SelectPane(pane string) error {
 	return err
 }
 
-// SendLine types a line into the pane, as a user would.
-func SendLine(pane, text string) error {
+// SendPrompt only submits the cue when a provider's empty prompt is at
+// the cursor and the resulting line contains exactly that cue. A draft,
+// editor, copy mode, wrapped line or changed pane must not receive Enter.
+func SendPrompt(pane string, pid int, text string) error {
+	line := func() (string, int, error) {
+		out, err := run("display-message", "-p", "-t", pane, "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y}")
+		var id string
+		var child, dead, mode, x, y int
+		if n, _ := fmt.Sscan(out, &id, &child, &dead, &mode, &x, &y); err != nil || n != 6 || id != pane || child != pid || dead != 0 || mode != 0 {
+			return "", 0, fmt.Errorf("tmux prompt is not available")
+		}
+		row := fmt.Sprint(y)
+		b, err := exec.Command("tmux", "capture-pane", "-p", "-t", pane, "-S", row, "-E", row).Output()
+		return strings.TrimRight(string(b), " \r\n"), x, err
+	}
+	before, x, err := line()
+	if err != nil || x < 1 || x > 5 {
+		return fmt.Errorf("tmux prompt is not empty")
+	}
+	// Empty composers can show a grey suggestion after the cursor.
+	runes := []rune(before)
+	if len(runes) > x {
+		runes = runes[:x]
+	}
+	prefix := string(runes)
+	switch strings.TrimSpace(prefix) {
+	case "›", "❯", ">":
+	default:
+		return fmt.Errorf("unrecognized tmux prompt")
+	}
 	if _, err := run("send-keys", "-t", pane, "-l", text); err != nil {
 		return err
 	}
 	// A TUI treats text that arrives in one burst as a paste; give it a
 	// moment before the Enter or the line stays in the composer.
 	time.Sleep(500 * time.Millisecond)
-	_, err := run("send-keys", "-t", pane, "Enter")
+	after, _, err := line()
+	body, found := strings.CutPrefix(after, strings.TrimRight(prefix, " "))
+	if err != nil || !found || strings.TrimSpace(body) != text {
+		return fmt.Errorf("tmux draft changed")
+	}
+	_, err = run("send-keys", "-t", pane, "Enter")
 	return err
 }
 

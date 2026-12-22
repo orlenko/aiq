@@ -186,3 +186,48 @@ func TestCodexSubagentHooksLeaveTheParentLeaseAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchAtTurnEnd(t *testing.T) {
+	for _, tc := range []struct{ from, to, decision string }{
+		{"codex", "claude", "block"}, {"claude", "agy", "block"}, {"agy", "codex", "continue"},
+	} {
+		t.Run(tc.from, func(t *testing.T) {
+			t.Setenv("AIQ_DATA_DIR", t.TempDir())
+			t.Setenv("TMUX_PANE", "")
+			st, err := state.Open(paths.StateDB())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			id, err := st.AddLease(state.Lease{AccountID: tc.from + "/fixture", Mode: state.ModeLong, Hostname: pool.Hostname(), Provider: tc.from, PID: os.Getpid(), Workspace: t.TempDir(), Pane: "%7", StartedAt: time.Now().Unix(), Drain: state.DrainSwitch, SwitchTo: tc.to, DrainManual: true, DrainAt: time.Now().Unix()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AIQ_LONG", "1")
+			t.Setenv("AIQ_LEASE", strconv.FormatInt(id, 10))
+			if err := st.MarkTurn(id, true, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			out := runHook(t, tc.from, "stop", "{}")
+			if !strings.Contains(out, `"decision":"`+tc.decision+`"`) || !strings.Contains(out, "switch to "+tc.to) || strings.Contains(out, "running low") {
+				t.Fatalf("wrong prompt: %s", out)
+			}
+			if l, _ := st.GetLease(id); l.Drain != state.DrainSwitchWriting {
+				t.Fatalf("early takeover: %+v", l)
+			}
+			if out := runHook(t, tc.from, "stop", `{"stop_hook_active":true}`); out != "" {
+				t.Fatalf("duplicate wrap-up: %s", out)
+			}
+			if l, _ := st.GetLease(id); l.Drain != state.DrainSwitchReady || l.SwitchTo != tc.to || l.InTurn() {
+				t.Fatalf("not ready: %+v", l)
+			}
+			runHook(t, tc.from, "userpromptsubmit", "{}")
+			if l, _ := st.GetLease(id); !l.InTurn() || l.Drain != state.DrainSwitch {
+				t.Fatalf("a new turn must invalidate the old handoff: %+v", l)
+			}
+			if out := runHook(t, tc.from, "stop", "{}"); !strings.Contains(out, "switch to "+tc.to) {
+				t.Fatalf("did not request an updated handoff: %s", out)
+			}
+		})
+	}
+}

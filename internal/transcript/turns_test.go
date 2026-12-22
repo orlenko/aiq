@@ -708,3 +708,11 @@ func TestClaudeNarrationThinking(t *testing.T) {
 		t.Errorf("items %q: %+v", got, tr)
 	}
 }
+
+func TestSwitchCueSource(t *testing.T) {
+	for _, message := range []string{AiqSwitchCue, AiqSwitchStart + "agy. " + AiqSwitchEnd} {
+		if prefixSource(message) != Aiq || prefixSource(message+" Why?") == Aiq {
+			t.Fatal("wrong switch prompt attribution")
+		}
+	}
+}

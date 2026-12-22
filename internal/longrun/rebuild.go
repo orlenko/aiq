@@ -51,7 +51,9 @@ func (s *Supervisor) prepareNote(l state.Lease, resume bool, now time.Time) note
 	lockNoteDir()
 	setAside := false
 	if fi, err := os.Lstat(p); err == nil && !emptyNote(fi) {
-		if l.StartedAt == 0 || fi.ModTime().Unix() > l.StartedAt {
+		// A directed switch retired the previous note under the exact lease
+		// guard. Its newly written note can share the lease's first second.
+		if l.StartedAt == 0 || fi.ModTime().Unix() > l.StartedAt || (l.SwitchTo != "" && fi.ModTime().Unix() == l.StartedAt) {
 			hits, err := RedactNote(p)
 			if err == nil {
 				if len(hits) > 0 {

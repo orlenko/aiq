@@ -3,11 +3,13 @@
 package terminal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/orlenko/aiq/internal/herdr"
 	"github.com/orlenko/aiq/internal/tmux"
+	"github.com/orlenko/aiq/internal/transcript"
 )
 
 func Current() string { return herdr.Current() }
@@ -58,4 +60,29 @@ func Diagnostic(ref string) string {
 		return "Herdr state unavailable"
 	}
 	return fmt.Sprintf("Herdr %s, generation %d, pid %d", r.State, r.Generation, r.PID)
+}
+
+// Owns checks the child, including the generation for a native terminal.
+func Owns(ref string, pid int) bool {
+	if ref == "" || pid <= 0 {
+		return false
+	}
+	if herdr.IsRef(ref) {
+		r, err := herdr.Info(ref)
+		return err == nil && r.Target() == ref && r.PID == pid && r.State == "running"
+	}
+	return Observe(context.Background(), ObservationTarget{Ref: ref, PID: pid}) == Running
+}
+
+// PromptHandoff submits no path, account, model, or user-controlled text.
+// The turn hook provides the actual instructions against the current lease.
+func PromptHandoff(ref string, pid int) error {
+	const cue = transcript.AiqSwitchCue
+	if herdr.IsRef(ref) {
+		return herdr.SendIdle(ref, pid, cue)
+	}
+	if !Owns(ref, pid) {
+		return errors.New("tmux child changed")
+	}
+	return tmux.SendPrompt(ref, pid, cue)
 }

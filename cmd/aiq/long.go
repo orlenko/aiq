@@ -86,6 +86,9 @@ func cmdLong(args []string) error {
 		if err != nil {
 			return err
 		}
+		if l.SwitchTo != "" {
+			return fmt.Errorf("lease %d already has a provider switch pending", l.ID)
+		}
 		fmt.Printf("wrap-up target %q · %q\n", l.Workspace, l.AccountID)
 		longrun.ArchiveNote(l.Workspace, time.Now())
 		if err := longLeaseStore(a.st, l).RequestDrainByUser(l.ID, time.Now()); err != nil {
@@ -904,6 +907,9 @@ func (a *app) longList() error {
 	fmt.Printf("%-5s %-20s %-12s %-9s %-10s %-6s %-8s %s\n", "LEASE", "ACCOUNT", "LAUNCHER", "PANE", "DRAIN", "TURN", "SINCE", "WORKSPACE")
 	for _, l := range leases {
 		drain := l.Drain
+		if l.SwitchTo != "" {
+			drain += "→" + l.SwitchTo
+		}
 		if drain == "" {
 			drain = "-"
 		}

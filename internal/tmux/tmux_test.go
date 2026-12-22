@@ -246,3 +246,31 @@ func TestSafeName(t *testing.T) {
 		t.Fatal("an empty pane was renamed")
 	}
 }
+
+func TestSwitchPromptRefusesDraftOrChangedPane(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("MARKER", filepath.Join(bin, "submitted"))
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(`#!/bin/sh
+case "$1" in
+display-message) echo "%3 $CHILD 0 $MODE $X 0" ;;
+capture-pane) echo "> my draft" ;;
+send-keys) if [ "$4" = Enter ]; then echo entered > "$MARKER"; fi ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ pid, mode, x string }{
+		{"41", "0", "2"}, {"42", "1", "2"}, {"42", "0", "10"}, {"42", "0", "2"},
+	} {
+		t.Setenv("CHILD", tc.pid)
+		t.Setenv("MODE", tc.mode)
+		t.Setenv("X", tc.x)
+		if SendPrompt("%3", 42, "cue") == nil {
+			t.Fatalf("submitted to unsafe pane: %+v", tc)
+		}
+		if _, err := os.Stat(os.Getenv("MARKER")); !os.IsNotExist(err) {
+			t.Fatalf("sent Enter: %+v", tc)
+		}
+	}
+}
