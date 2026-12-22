@@ -22,6 +22,42 @@ export function setNavigatorRoving(group,active) {
   for(const row of rows){row.dataset.current=String(row===chosen?.row);for(const c of controls(row))c.tabIndex=row===chosen?.row&&chosen.controls.includes(c)?0:-1;}
   return entries;
 }
+// Send each ask in turn, at most once, and report every one of them in notice. A changed
+// ask is skipped. Any other failure may have happened after the write, so it ends the
+// batch. Stop, or proceed turning false, lets the current request finish first.
+export async function runAskBatch(document,{notice,items,workspace,send,active,proceed,undo}) {
+  const dismiss=items[0].action==="dismiss",verb=dismiss?"dismissed":"restored",asks=n=>`${n} ask${n===1?"":"s"}`;
+  const control=text=>{const n=document.createElement("button");n.type="button";n.textContent=text;return n;};
+  const text=document.createElement("span"),stop=control("Stop"),confirmed=[];
+  let done=0,skipped=0,uncertain=false,stopped=false;
+  stop.addEventListener("click",()=>{if(stopped)return;stopped=true;stop.disabled=true;text.textContent="Stopping after the current ask…";});
+  notice.replaceChildren(text,stop);notice.hidden=false;
+  for(const item of items){
+    if(stopped||!active()||!proceed())break;
+    text.textContent=`${dismiss?"Dismissing":"Restoring"} ${done+1} of ${items.length} in ${workspace}…`;
+    try{
+      const d=(await send(item))?.data;
+      if(!d||d.id!==item.id||d.state!==(dismiss?"dismissed":"open")||typeof d.revision!=="string"||!/^[0-9a-f]{64}$/.test(d.revision))throw refused();
+      confirmed.push(Object.freeze({id:d.id,revision:d.revision,action:dismiss?"restore":"dismiss"}));
+    }catch(error){
+      if(error?.code==="conflict")skipped++;else uncertain=true;
+    }
+    done++;
+    if(uncertain)break;
+  }
+  if(!active())return;
+  const left=items.slice(done),parts=[confirmed.length===items.length?`${asks(items.length)} ${verb} in ${workspace}.`:`${confirmed.length} of ${asks(items.length)} ${verb} in ${workspace}.`];
+  if(skipped)parts.push(`${asks(skipped)} changed and ${skipped===1?"was":"were"} skipped.`);
+  if(uncertain)parts.push(`The outcome of ask ${items[done-1].id} is uncertain. Check it in the refreshed list; no retry was sent.`);
+  if(left.length)parts.push(`${uncertain?"":"Stopped. "}${asks(left.length)} not attempted.`);
+  text.textContent=parts.join(" ");notice.replaceChildren(text);
+  // An Undo that stopped early can go on with the asks it never reached.
+  const next=dismiss?confirmed:left;
+  if(next.length){
+    const again=control(`Undo ${next.length}`);
+    again.addEventListener("click",()=>{if(again.disabled)return;again.disabled=true;undo(next);});notice.append(again);
+  }
+}
 export function bindNavigatorRoving(content,isCurrent) {
   const update=()=>{if(!isCurrent())return;for(const group of content.querySelectorAll(".nav-controller-rows,.nav-asks-region,.nav-asks-session-list"))setNavigatorRoving(group,content.ownerDocument.activeElement);};
   // Native Enter/Space activation emits a bubbling click after disclosure state
@@ -259,37 +295,22 @@ export function createAppHost(document,options) {
       }
     }finally{if(actionFlight===token)actionFlight=null;}
   }
-  async function performSessionDismissal(op,items,scope,signal,isCurrent){
-    if(!active(op)||actionFlight||typeof actions?.ask!=="function"||!isCurrent()||signal.aborted)throw refused();
-    const token={},abort=new window.AbortController();actionFlight=token;
-    const stop=()=>abort.abort();signal.addEventListener("abort",stop,{once:true});
-    const timer=window.setTimeout(stop,30000);let confirmed=0,uncertain=false,conflict=false;
-    actionNotice.hidden=false;
+  // One batch at a time, for a session's dismissals and for their Undo.
+  async function performAskBatch(op,items,workspace,proceed=()=>true){
+    if(!active(op)||actionFlight||typeof actions?.ask!=="function"||!proceed())throw refused();
+    const token={};actionFlight=token;
     try{
-      for(const item of items){
-        if(!active(op)||!isCurrent()||abort.signal.aborted)break;
-        actionNotice.textContent=`Dismissing ${confirmed+1} of ${items.length} asks in ${scope.workspace}…`;
-        try{
-          const response=await actions.ask(item,abort.signal),d=response?.data;
-          if(!d||d.id!==item.id||d.state!=="dismissed"||typeof d.revision!=="string"||!/^[0-9a-f]{64}$/.test(d.revision))throw refused();
-          confirmed++;
-        }catch(error){conflict=error?.code==="conflict";uncertain=!conflict;break;}
-      }
-      if(active(op)){
-        actionNotice.textContent=confirmed===items.length?`${confirmed} asks dismissed in ${scope.workspace}.`:
-          `${confirmed} of ${items.length} dismissals confirmed in ${scope.workspace}. ${uncertain?"One outcome is uncertain; refreshing to check.":conflict?"An ask changed; review the refreshed list.":"Stopped; remaining asks were not submitted."}`;
-        op.controller.refresh();
-      }
-    }finally{
-      window.clearTimeout(timer);signal.removeEventListener("abort",stop);if(actionFlight===token)actionFlight=null;
-    }
+      await runAskBatch(document,{notice:actionNotice,items,workspace,send:item=>actions.ask(item),active:()=>active(op),proceed,
+        undo:rest=>{if(active(op)&&!actionFlight)void performAskBatch(op,rest,workspace).catch(()=>{});}});
+      if(active(op))op.controller.refresh();
+    }finally{if(actionFlight===token)actionFlight=null;}
   }
   function toggleMarks(){
     if(!alive())return;const op=current;if(op?.contextValue)void place(op,op.contextValue);else op?.controller?.setMarkup?.(marks.checked);announce(marks.checked?"Markdown symbols shown. Shortcut: m.":"Markdown symbols hidden. Shortcut: m.");
   }
   function showAskOrigin(value){const matches=value&&askOrigin&&value.id===askOrigin.id&&value.provider===askOrigin.provider;askReturn.hidden=!matches;if(matches)askContext.textContent=`Ask ${askOrigin.askId} · ${askOrigin.located?"Showing the located turn.":"Turn not located; showing the session."}`;}
   function help(){
-    const section=node("section","nav-help");section.append(node("h3","","Read your sessions"),node("p","","Sessions includes recorded workspaces and conversations in one table. Sort by a column heading or filter beneath it; open a session to read its conversation, or a workspace for its history and terminal controls. Filters apply to the loaded snapshot. Refresh reads a new snapshot; it never types into or resumes a session."),node("h3","","Asks"),node("p","","Choose a session to review its pending asks. Dismiss an ask here when it no longer needs attention; Undo restores a dismissal. The adjacent pane shows its original conversation when the turn can be located, or labels a session fallback. Done and dismissed items remain available for restoration."),node("h3","","Login and privacy"),node("p","","Open this tab with aiq ui. Its login expires after 30 minutes without successful requests or eight hours total. Forget this tab clears its saved login; aiq ui --revoke signs out every browser. After a daemon restart or a terminal connection failure, run aiq ui again. Remote browsers and SSH forwarding are unsupported."),node("p","","Conversation window, theme, Markdown marks and keyboard choices last for this open page. Tab always belongs to your browser. Copy requires an explicit action. Session control remains in the terminal."));
+    const section=node("section","nav-help");section.append(node("h3","","Read your sessions"),node("p","","Sessions includes recorded workspaces and conversations in one table. Sort by a column heading or filter beneath it; open a session to read its conversation, or a workspace for its history and terminal controls. Filters apply to the loaded snapshot. Refresh reads a new snapshot; it never types into or resumes a session."),node("h3","","Asks"),node("p","","Choose a session to review its pending asks. Dismiss an ask here when it no longer needs attention, or all pending asks of a session at once after confirming; Undo restores the dismissals. The adjacent pane shows its original conversation when the turn can be located, or labels a session fallback. Done and dismissed items remain available for restoration."),node("h3","","Login and privacy"),node("p","","Open this tab with aiq ui. Its login expires after 30 minutes without successful requests or eight hours total. Forget this tab clears its saved login; aiq ui --revoke signs out every browser. After a daemon restart or a terminal connection failure, run aiq ui again. Remote browsers and SSH forwarding are unsupported."),node("p","","Conversation window, theme, Markdown marks and keyboard choices last for this open page. Tab always belongs to your browser. Copy requires an explicit action. Session control remains in the terminal."));
     return section;
   }
   function render(parsed,focus){
@@ -336,7 +357,7 @@ export function createAppHost(document,options) {
         readAsks:(q,s)=>op.lease.read("asks",q,s),copyText:t=>copy(t,op),announce:announceCurrent,
         onConversation:v=>{if(active(op))navigate(address("/sessions/"+v.provider+"/"+v.id,parsed.dir,parsed.all));},
         onSelection:v=>askSelected(op,v),onAction:typeof actions?.ask==="function"?v=>performAskAction(op,v):undefined,
-        onBatchAction:typeof actions?.ask==="function"?(items,scope,signal,valid)=>performSessionDismissal(op,items,scope,signal,valid):undefined,
+        onBatchAction:typeof actions?.ask==="function"?(items,scope,signal,valid)=>performAskBatch(op,items,scope.workspace,()=>valid()&&!signal.aborted):undefined,
         onPlacement:v=>{void place(op,v);}});
     }else{
       op.controller=createSessionController(document,{window,idPrefix:"nav-app-session-"+(++generation),limits,

@@ -171,7 +171,144 @@ test('quota card and TODO explain CLI-vs-quota mismatch, duplicate identity, and
 test('dismiss batch stops at uncertainty and never repeats a write',async()=>{
   const a=row(1),b=row(2),c=row(3),{cx,view}=setup([a,b,c]);const actions=[];let rows=[a,b,c];
   view.bridge={action:async(_machine,r)=>{actions.push(r.id);if(r.id==='2')throw {code:'unknown_outcome'};rows=rows.map(x=>x.id===r.id?{...x,state:'dismissed',revision:'2'.repeat(64)}:x);return {data:{id:r.id,state:'dismissed',revision:'2'.repeat(64)}};},read:async()=>asks(rows)};
-  view.dismiss([a,b,c],cx);await cx.drain();assert.deepEqual(actions,['1','2']);assert.equal(view.busy,false);assert.equal(view.current().id,'2');assert.match(view.notice,/not applied/);
+  view.dismiss([a,b,c],cx);await cx.drain();assert.deepEqual(actions,['1','2']);assert.equal(view.busy,false);assert.equal(view.current().id,'2');assert.equal(view.notice,"1 of 3 asks dismissed. Ask 2 could not be confirmed and still shows its earlier state. 1 ask not attempted.");
+});
+// A store that checks revisions as aiq does, and a view reading and writing through it.
+// buttons() and labels() draw the view and return what it shows.
+function store(rows,{partial=false}={}){
+  let serial=2;const next=()=>String(serial++).padStart(64,'0');
+  const all=rows.map(r=>({...r})),writes=[],s={all,writes,host,before:null,next};
+  const {cx,view}=setup(all.map(r=>({...r})));
+  const list=()=>({...asks(all.map(r=>({...r}))),host:{id:s.host},partial});
+  view.sources.get('').asks.value=list();
+  view.bridge={
+    action:async(_machine,r,action)=>{
+      writes.push([action,r.id]);await s.before?.(r,action);
+      const now=all.find(x=>x.id===r.id);
+      if(now.revision!==r.revision)throw {code:'conflict'};
+      now.state=action==='dismiss'?'dismissed':'open';now.revision=next();
+      await s.after?.(r,action);
+      return {data:{id:now.id,state:now.state,revision:now.revision}};
+    },
+    read:async(_machine,kind,options)=>{
+      if(kind!=='asks')return {data:{id:options.id,revision:options.revision,latest:{text:'Question'}}};
+      if(options?.host&&options.host!==s.host)throw {code:'source_changed'};
+      return list();
+    }
+  };
+  const draw=()=>{
+    const buttons=new Map(),labels=[],{button,label}=view.ui;
+    view.ui.button=(id,text,click,active,disabled=false)=>{buttons.set(id,{text,disabled,click:()=>{if(!disabled)click({},cx);}});return button(id,text,click,active,disabled);};
+    view.ui.label=(text,...rest)=>{labels.push(String(text));return label(text,...rest);};
+    try{view.render(cx);}finally{view.ui.button=button;view.ui.label=label;}
+    return {buttons,labels};
+  };
+  return Object.assign(s,{cx,view,buttons:()=>draw().buttons,labels:()=>draw().labels,open:()=>all.filter(r=>r.state==='open').map(r=>r.id)});
+}
+// Fifty asks in one session, and one in another with the same directory and name.
+const fiftyOne=()=>Array.from({length:51},(_,i)=>({...row(i+1,i<50?'first':'twin'),workspace:'/invented/build',session:{name:'Build'}}));
+
+test('Dismiss all asks first, clears one session of fifty and Undo brings back all 51',async()=>{
+  const s=store(fiftyOne());s.view.choose(s.all[0],s.cx);
+  assert.equal(s.buttons().get('batch').text,'Dismiss all 50…');
+  s.buttons().get('batch').click();
+  const shown=s.labels();
+  assert.ok(shown.includes('Dismiss 50 pending asks for Build on this machine?'));assert.ok(shown.includes('claude · first'));
+  s.buttons().get('cancel-batch').click();await s.cx.drain();
+  assert.deepEqual(s.writes,[]);assert.ok(!s.buttons().has('confirm-batch'));
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();
+  assert.equal(s.writes.length,50);assert.deepEqual(s.open(),['51']);
+  assert.deepEqual(s.view.groupList().flatMap(g=>g.rows.map(r=>r.id)),['51']);
+  assert.equal(s.view.notice,'50 asks dismissed.');
+  s.buttons().get('undo').click();await s.cx.drain();
+  assert.equal(s.open().length,51);assert.equal(s.view.groupList().length,2);
+  assert.equal(s.view.notice,'50 asks restored.');assert.ok(!s.buttons().has('undo'));
+});
+test('a confirmed batch keeps its rows and revisions, skips a changed ask and leaves a new one',async()=>{
+  const s=store([row(1),row(2),row(3)]);s.view.choose(s.all[0],s.cx);
+  s.buttons().get('batch').click();
+  s.all[1].revision=s.next();s.all.push(row(4));
+  s.view.load(s.view.sources.get(''),'asks',s.cx);await s.cx.drain();
+  assert.ok(s.labels().includes('Dismiss 3 pending asks for first on this machine?'));
+  const confirm=s.buttons().get('confirm-batch');confirm.click();confirm.click();await s.cx.drain();
+  assert.deepEqual(s.writes.map(w=>w[1]),['1','2','3'],'a double click writes once');
+  assert.deepEqual(s.open(),['2','4']);
+  assert.equal(s.view.notice,'2 of 3 asks dismissed. 1 ask changed and was skipped.');
+  assert.equal(s.buttons().get('undo').text,'Undo 2');
+  // One of the two changes again before Undo, which leaves it alone.
+  s.all[0].revision=s.next();
+  s.buttons().get('undo').click();await s.cx.drain();
+  assert.deepEqual(s.open(),['2','3','4']);assert.equal(s.view.notice,'1 of 2 asks restored. 1 ask changed and was skipped.');
+});
+test('Stop finishes the current ask, and an Undo that is stopped can be resumed',async()=>{
+  const s=store([1,2,3,4].map(id=>row(id)));s.view.choose(s.all[0],s.cx);
+  s.before=r=>{if(r.id==='2'){assert.ok(s.labels().includes('Dismissing 2 of 4'));assert.equal(s.buttons().get('batch').disabled,true);s.buttons().get('stop-batch').click();assert.equal(s.buttons().get('stop-batch').disabled,true);}};
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();
+  assert.deepEqual(s.open(),['3','4']);assert.equal(s.view.notice,'2 of 4 asks dismissed. Stopped. 2 asks not attempted.');
+  s.before=()=>s.buttons().get('stop-batch').click();
+  s.buttons().get('undo').click();await s.cx.drain();
+  assert.deepEqual(s.open(),['1','3','4']);s.before=null;
+  s.buttons().get('undo').click();await s.cx.drain();
+  assert.deepEqual(s.open(),['1','2','3','4']);
+});
+test('leaving the session stops its batch for good and drops an unanswered confirmation',async()=>{
+  const leave={
+    session:s=>s.view.choose(s.all[3],s.cx),
+    section:s=>s.buttons().get('done').click(),
+    machine:s=>s.buttons().get('machine-').click(),
+    tab:s=>s.buttons().get('tab-quotas').click(),
+    filter:s=>{s.view.query='other';s.view.reconcile(s.cx);},
+  };
+  for(const [name,go] of Object.entries(leave)){
+    const rows=[row(1),row(2),row(3),row(4,'other')];
+    let s=store(rows);s.view.choose(s.all[0],s.cx);s.buttons().get('batch').click();
+    go(s);assert.equal(s.view.confirm,null,name);
+    s=store(rows);s.view.choose(s.all[0],s.cx);
+    s.before=r=>{if(r.id==='1'){go(s);s.view.query='';s.view.choose(s.all[1],s.cx);}};
+    s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();
+    assert.deepEqual(s.writes,[['dismiss','1']],name);assert.equal(s.view.undo.length,1,name);assert.equal(s.view.busy,false,name);
+  }
+  // Moving to another ask of the same session keeps the batch running.
+  const s=store([row(1),row(2),row(3)]);s.view.choose(s.all[0],s.cx);
+  s.before=r=>{if(r.id==='1')s.view.choose(s.all[2],s.cx);};
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();assert.deepEqual(s.open(),[]);
+});
+test('a lost reply is settled by one read, and a new source is never written to',async()=>{
+  // Written, but the reply was lost: the refresh shows it dismissed, and Undo covers it.
+  let s=store([row(1),row(2),row(3)]);s.view.choose(s.all[0],s.cx);
+  s.after=r=>{if(r.id==='2')throw {code:'unknown_outcome'};};
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();
+  assert.deepEqual(s.writes.map(w=>w[1]),['1','2']);assert.equal(s.view.notice,'2 of 3 asks dismissed. The reply for ask 2 was lost, and the refresh confirmed it. 1 ask not attempted.');
+  s.after=null;s.buttons().get('undo').click();await s.cx.drain();assert.deepEqual(s.open(),['1','2','3']);
+  // The refresh fails as well: say so, keep the list, and show the confirmed write in it.
+  s=store([row(1),row(2),row(3)]);s.view.choose(s.all[0],s.cx);
+  s.after=r=>{if(r.id==='2')throw {code:'unknown_outcome'};};
+  const read=s.view.bridge.read;s.view.bridge.read=async(m,kind,o)=>{if(kind==='asks')throw {code:'unavailable'};return read(m,kind,o);};
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();
+  assert.equal(s.view.notice,'1 of 3 asks dismissed. The outcome of ask 2 is uncertain. Review it before trying again. 1 ask not attempted.');
+  assert.deepEqual(s.view.groupList()[0].rows.map(r=>r.id),['2','3']);assert.deepEqual(s.view.undo.map(r=>r.id),['1']);
+  // Another database answers midway: stop, and drop the rows of the old one.
+  s=store([row(1),row(2),row(3)]);s.view.choose(s.all[0],s.cx);
+  s.before=r=>{if(r.id==='2'){s.host='4'.repeat(32);throw {code:'source_changed'};}};
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();
+  assert.equal(s.writes.length,2);assert.deepEqual(s.view.askRows(),[]);assert.match(s.view.notice,/^1 of 3 asks dismissed\. The aiq data source changed/);
+});
+test('Dismiss all names a narrowed or incomplete scope and refuses an unidentified session',async()=>{
+  const some=text=>({latest:{preview:text}});
+  let s=store([{...row(1),...some('Deploy the map')},{...row(2),...some('Deploy the tiles')},row(3)]);s.view.choose(s.all[0],s.cx);
+  s.view.query='deploy';
+  assert.equal(s.buttons().get('batch').text,'Dismiss 2 matching asks…');s.buttons().get('batch').click();
+  assert.ok(s.labels().includes('Only asks matching the filter, of 3 pending in this session.'));
+  s.buttons().get('confirm-batch').click();await s.cx.drain();assert.deepEqual(s.open(),['3']);
+  // A filter that only finds the session still covers all of it.
+  s=store([row(1),row(2),row(3)]);s.view.choose(s.all[0],s.cx);s.view.query='first';assert.equal(s.buttons().get('batch').text,'Dismiss all 3…');
+  s=store([row(1),row(2)],{partial:true});s.view.choose(s.all[0],s.cx);assert.equal(s.buttons().get('batch').text,'Dismiss 2 loaded asks…');
+  s.buttons().get('batch').click();assert.ok(s.labels().includes('The list is incomplete. Asks that are not loaded stay pending.'));
+  s=store([row(1,''),row(2,'')]);s.view.choose(s.all[0],s.cx);
+  assert.equal(s.buttons().get('batch').disabled,true);assert.ok(s.buttons().has('dismiss'));
+  // Probably done asks are not open, so they are not part of a batch.
+  s=store([row(1),row(2),{...row(3),state:'probably-done'}]);s.view.choose(s.all[0],s.cx);
+  s.buttons().get('batch').click();s.buttons().get('confirm-batch').click();await s.cx.drain();assert.deepEqual(s.writes.map(w=>w[1]),['1','2']);
 });
 test('dismiss middle ask remains in session before progressing to another session',async()=>{
   const a=row(1),b=row(2),other=row(9,'other'),{cx,view}=setup([a,b,other]);let rows=[a,b,other];

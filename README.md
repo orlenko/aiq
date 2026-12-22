@@ -768,8 +768,12 @@ the last known rows in memory. Closing the mod clears its data cache.
 
 Asks are grouped by session, showing saved Claude/Codex names alongside the
 directory when available, with a local timestamp above each question.
-Dismiss an ask or the session's loaded asks directly; Undo restores the
-last dismissal batch. Actions check the source identity and row revision.
+Dismiss an ask directly, or choose **Dismiss all…** to clear the selected
+session's pending asks after confirming how many. With a filter it covers only
+the matching asks, and says so. Stop, or leaving the session, ends the batch
+after the current ask. An ask that changed is skipped, and new asks stay
+pending. Undo restores the last dismissal batch, but not asks that changed
+since. Actions check the source identity and row revision.
 Review stays within the current session until its last pending ask is gone.
 The conversation peek belongs to the selected ask, loads on demand, and
 scrolls to and highlights its matching message when located. Search covers
@@ -877,9 +881,12 @@ same session does not create another session boundary.
 Asks shows scoped questions, open counts elsewhere, watcher status, moved-today
 items and reasons for closed items. Open conversation locates the related turn
 when possible and offers the full session when placement is uncertain. A missing
-store is reported as not set up; read failures retain the last view. Remedy,
-dismiss and restore controls copy fixed terminal commands. They do not perform
-setup, start a watcher or change an ask. Existing Asks setup and privacy rules
+store is reported as not set up; read failures retain the last view. Remedy
+controls copy fixed terminal commands; they do not perform setup or start a
+watcher. Dismiss an ask on the page, or all pending asks of the selected session
+after confirming, including any the filter hides. Stop, or leaving the session,
+ends the batch after the current ask; changed asks are skipped, and Undo restores
+what was dismissed. Existing Asks setup and privacy rules
 above still apply.
 
 Quotas shows every account in the dashboard's compact layout, with each

@@ -391,3 +391,15 @@ test('searching away permanently cancels a batch even when search returns before
  f.view.setFilter('original-session',true);assert.equal(f.view.viewState().sessionKey,key);assert.equal(flight.valid(),false);
  pending.resolve();await tick();f.clean();
 });
+
+test('a changed filter or selection withdraws the confirmation, which names asks the filter hides',()=>{
+ const data=snapshot();data.sections[0].items[1].id='12';for(const group of data.sections)for(const row of group.items)row.revision='a'.repeat(64);
+ data.sections[0].items[0].latest.lines[0].spans[0].t='unique meteor wording';
+ const calls=[],f=fixture({inbox:true,onBatchAction:(...args)=>{calls.push(args);return Promise.resolve();}},data);f.mount();
+ const bulk=find(f,'nav-asks-bulk')[0],confirm=find(f,'nav-asks-bulk-confirm')[0],hidden='This includes asks the filter hides.';
+ bulk.click();assert(!confirm.textContent.includes(hidden));const stale=walk(confirm).find(n=>n.textContent==='Dismiss 3 asks');
+ f.view.setFilter('');assert.equal(confirm.hidden,false);
+ f.view.setFilter('meteor');assert.equal(confirm.hidden,true);stale.click();assert.equal(calls.length,0);
+ bulk.click();assert(confirm.textContent.includes(hidden));f.view.setFilter('');assert.equal(confirm.hidden,true);
+ bulk.click();find(f,'nav-asks-pick').filter(visible)[1].click();assert.equal(confirm.hidden,true);assert.equal(calls.length,0);f.clean();
+});
