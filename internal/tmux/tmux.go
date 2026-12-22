@@ -290,23 +290,19 @@ func SelectPane(pane string) error {
 	return err
 }
 
-// emptyPrompt reads a styled capture. A cursor at the beginning of a
-// draft looks just like an empty composer. Only accept text beyond the
-// cursor if tmux explicitly marked it faint (a suggested prompt).
-func emptyPrompt(row string, x int) (string, bool) {
-	if x < 1 || x > 5 {
-		return "", false
-	}
-	var prefix []rune
+// ErrPromptBusy means no keys were sent. A later turn can still supply
+// the note through its stop hook.
+var ErrPromptBusy = errors.New("tmux prompt is not empty")
+
+// promptRow reads a styled capture. For an empty prompt, a faint suggestion
+// starting at the cursor is decoration. Always retain normal draft text.
+func promptRow(row string, x int) (string, bool) {
+	var visible []rune
 	faint := false
 	for len(row) > 0 {
 		plain, rest, styled := strings.Cut(row, "\x1b")
-		for _, r := range plain {
-			if len(prefix) < x {
-				prefix = append(prefix, r)
-			} else if r != ' ' && !faint {
-				return "", false
-			}
+		if !faint {
+			visible = append(visible, []rune(plain)...)
 		}
 		if !styled {
 			break
@@ -322,14 +318,41 @@ func emptyPrompt(row string, x int) (string, bool) {
 			case "", "0", "22":
 				faint = false
 			case "2":
-				faint = len(prefix) == x
+				faint = len(visible) == x
 			case "38", "48", "58":
 				// A color's mode, index or RGB component can also be 2.
 				break attributes
 			}
 		}
 	}
-	p := strings.TrimRight(string(prefix), " ")
+	return strings.TrimRight(string(visible), " "), true
+}
+
+// Inspect the cursor row and everything below it. A blank first line can
+// still have a draft on a later line. A full-width rule ends the composer.
+// With no rule, only blank rows and a faint footer are safe.
+func composer(screen string, width, x int) (string, bool) {
+	first, below, _ := strings.Cut(screen, "\n")
+	for row := range strings.SplitSeq(below, "\n") {
+		line, ok := promptRow(row, 0)
+		if !ok {
+			return "", false
+		}
+		if line == "" {
+			continue
+		}
+		if strings.Trim(line, "─") == "" && strings.Count(line, "─") == width {
+			break
+		}
+		return "", false
+	}
+	return promptRow(first, x)
+}
+
+func emptyPrompt(p string, x int) (string, bool) {
+	if x < 1 || x > 5 {
+		return "", false
+	}
 	switch strings.TrimSpace(p) {
 	case "›", "❯", ">":
 		return p, true
@@ -341,25 +364,36 @@ func emptyPrompt(row string, x int) (string, bool) {
 // the cursor and the resulting line contains exactly that cue. A draft,
 // editor, copy mode, wrapped line or changed pane must not receive Enter.
 func SendPrompt(pane string, pid int, text string) error {
-	line := func(styled bool) (string, int, error) {
-		out, err := run("display-message", "-p", "-t", pane, "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y}")
+	line := func(before bool) (string, int, error) {
+		out, err := run("display-message", "-p", "-t", pane, "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y} #{pane_width}")
 		var id string
-		var child, dead, mode, x, y int
-		if n, _ := fmt.Sscan(out, &id, &child, &dead, &mode, &x, &y); err != nil || n != 6 || id != pane || child != pid || dead != 0 || mode != 0 {
+		var child, dead, mode, x, y, width int
+		if n, _ := fmt.Sscan(out, &id, &child, &dead, &mode, &x, &y, &width); err != nil || n != 7 || id != pane || child != pid || dead != 0 || mode != 0 {
 			return "", 0, fmt.Errorf("tmux prompt is not available")
 		}
-		row := fmt.Sprint(y)
-		args := []string{"-u", "capture-pane", "-p", "-t", pane, "-S", row, "-E", row}
-		if styled {
-			args = append(args, "-e")
+		if before && x+len(text) >= width {
+			return "", 0, ErrPromptBusy
 		}
-		b, err := exec.Command("tmux", args...).Output()
-		return strings.TrimRight(string(b), " \r\n"), x, err
+		b, err := exec.Command("tmux", "-u", "capture-pane", "-e", "-p", "-t", pane, "-S", fmt.Sprint(y)).Output()
+		if err != nil {
+			return "", 0, err
+		}
+		if !before {
+			x = -1 // After typing, require the whole line including any faint text.
+		}
+		value, ok := composer(string(b), width, x)
+		if !ok {
+			return "", 0, ErrPromptBusy
+		}
+		return value, x, nil
 	}
 	before, x, err := line(true)
+	if err != nil {
+		return err
+	}
 	prefix, empty := emptyPrompt(before, x)
-	if err != nil || !empty {
-		return fmt.Errorf("tmux prompt is not empty")
+	if !empty {
+		return ErrPromptBusy
 	}
 	if _, err := run("send-keys", "-t", pane, "-l", text); err != nil {
 		return err

@@ -152,6 +152,12 @@ func (s *Supervisor) evaluateSwitch(l state.Lease, now time.Time) {
 		return
 	}
 	if err := terminal.PromptHandoff(l.Pane, l.PID); err != nil {
+		if errors.Is(err, tmux.ErrPromptBusy) {
+			// No keys were sent. Leave the request for the next natural
+			// turn boundary or a later tick with an empty prompt.
+			s.Pool.St.AdvanceSwitch(l, state.DrainSwitch, now)
+			return
+		}
 		s.cancelSwitch(l, now, "terminal could not accept the handoff prompt")
 	}
 }

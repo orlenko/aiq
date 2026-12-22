@@ -254,16 +254,27 @@ func TestSwitchPromptRefusesDraftOrChangedPane(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(`#!/bin/sh
 [ "$1" != "-u" ] || shift
 case "$1" in
-display-message) echo "%3 $CHILD 0 $MODE $X 0" ;;
-capture-pane) echo "> my draft" ;;
-send-keys) echo sent > "$MARKER" ;;
+display-message) echo "%3 $CHILD 0 $MODE $X 0 80" ;;
+capture-pane)
+  case " $* " in *" -E "*) echo "> "; exit 0;; esac
+  if [ -f "$MARKER" ]; then
+    printf '> cue\n  second line\n'
+  else
+    printf '%s\n' "$SCREEN"
+  fi ;;
+send-keys) echo "$4" >> "$MARKER" ;;
 esac
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ pid, mode, x string }{
-		{"41", "0", "2"}, {"42", "1", "2"}, {"42", "0", "10"}, {"42", "0", "2"},
+	for _, tc := range []struct{ pid, mode, x, screen string }{
+		{"41", "0", "2", "> "}, {"42", "1", "2", "> "},
+		{"42", "0", "10", "> my draft"}, {"42", "0", "2", "> my draft"},
+		{"42", "0", "2", "> \n  second line"},
+		{"42", "0", "2", "› \n\n  later line"},
+		{"42", "0", "2", "❯ \n  another line\n" + strings.Repeat("─", 80)},
 	} {
+		t.Setenv("SCREEN", tc.screen)
 		t.Setenv("CHILD", tc.pid)
 		t.Setenv("MODE", tc.mode)
 		t.Setenv("X", tc.x)
@@ -274,19 +285,32 @@ esac
 			t.Fatalf("modified composer: %+v", tc)
 		}
 	}
+	// A continuation that appeared after typing must still block Enter.
+	t.Setenv("SCREEN", "> ")
+	if SendPrompt("%3", 42, "cue") == nil {
+		t.Fatal("submitted a new continuation")
+	}
+	if b, err := os.ReadFile(os.Getenv("MARKER")); err != nil || string(b) != "-l\n" {
+		t.Fatalf("expected only the literal cue, got %q, %v", b, err)
+	}
 }
 
 func TestSwitchPromptSuggestions(t *testing.T) {
 	for row, want := range map[string]bool{
-		"❯":                           true,
-		"› \x1b[0;2m\x1b[39mTry this": true,
-		"› my draft":                  false,
-		"❯ \x1b[38;5;2mmy draft":      false,
-		"❯ \x1b[38;2;12;2;8mmy draft": false,
-		"❯ \x1b[2mhint\x1b[22mdraft":  false,
-		"❯ \x1b[2mdraft\x1b[0m more":  false,
+		"❯ \n" + strings.Repeat("─", 80) + "\n  shortcuts": true,
+		"› \n\n\x1b[2m  status":                            true,
+		"› \n  continuation\n\x1b[2m  status":              false,
+		"❯ \n  ───\n  continuation":                        false,
+		"❯":                                                true,
+		"› \x1b[0;2m\x1b[39mTry this":                      true,
+		"› my draft":                                       false,
+		"❯ \x1b[38;5;2mmy draft":                           false,
+		"❯ \x1b[38;2;12;2;8mmy draft":                      false,
+		"❯ \x1b[2mhint\x1b[22mdraft":                       false,
+		"❯ \x1b[2mdraft\x1b[0m more":                       false,
 	} {
-		if _, ok := emptyPrompt(row, 2); ok != want {
+		line, safe := composer(row, 80, 2)
+		if _, ok := emptyPrompt(line, 2); (ok && safe) != want {
 			t.Errorf("prompt %q: got %t, want %t", row, ok, want)
 		}
 	}
