@@ -134,11 +134,13 @@ func TestAccountRenameKeepsOtherHomes(t *testing.T) {
 	}
 }
 
-func TestAccountRenameCarriesKeychainLogin(t *testing.T) {
+// fakeSecurity puts a security(1) first on PATH that keeps items as files
+// named after their service, in the directory it returns.
+func fakeSecurity(t *testing.T) string {
+	t.Helper()
 	if runtime.GOOS != "darwin" {
 		t.Skip("the keychain credential exists on macOS only")
 	}
-	// A fake security(1) keeps items as files named after their service.
 	bin, kc := t.TempDir(), t.TempDir()
 	script := `#!/bin/sh
 kc="$AIQ_TEST_KEYCHAIN"
@@ -158,7 +160,11 @@ esac
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("AIQ_TEST_KEYCHAIN", kc)
+	return kc
+}
 
+func TestAccountRenameCarriesKeychainLogin(t *testing.T) {
+	kc := fakeSecurity(t)
 	a := renameApp(t)
 	old := addTestAccount(t, a, "claude", "claude4")
 	secret := `{"claudeAiOauth":{"accessToken":"sk-\"x\""}}`

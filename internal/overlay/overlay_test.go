@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orlenko/aiq/internal/filelock"
 )
 
 var old = time.Now().Add(-time.Minute)
@@ -254,11 +256,11 @@ func TestSyncGivesUpWhenTheLockIsHeld(t *testing.T) {
 	defer f.Close()
 
 	start := time.Now()
-	err = flockWait(f, 300*time.Millisecond)
+	err = filelock.WaitExclusive(f, 300*time.Millisecond)
 	if err == nil {
-		t.Fatal("flockWait took a lock that was already held")
+		t.Fatal("WaitExclusive took a lock that was already held")
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("flockWait blocked for %s; it must give up at the deadline", elapsed)
+		t.Fatalf("WaitExclusive blocked for %s; it must give up at the deadline", elapsed)
 	}
 }

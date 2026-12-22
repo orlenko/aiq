@@ -908,6 +908,25 @@ func (a *app) accountOrder(ids []string) error {
 
 // --- lifecycle ---
 
+// noRunningSessions is an error naming acc's running sessions, if it has any.
+func (a *app) noRunningSessions(acc state.Account) error {
+	live, err := a.st.PruneLeases(pool.Hostname(), proc.Alive)
+	if err != nil {
+		return err
+	}
+	var busy []string
+	for _, l := range live {
+		if l.AccountID == acc.ID {
+			busy = append(busy, fmt.Sprintf("lease %d (%s, pid %d, %s)", l.ID, l.Mode, l.PID, shortHome(l.Cwd)))
+		}
+	}
+	if len(busy) > 0 {
+		return fmt.Errorf("%s has running sessions; end them first (long ones with aiq long stop <lease>):\n  %s",
+			acc.ID, strings.Join(busy, "\n  "))
+	}
+	return nil
+}
+
 func (a *app) accountRemove(id string, purge bool) error {
 	acc, err := a.st.GetAccount(id)
 	if err != nil {
@@ -917,6 +936,13 @@ func (a *app) accountRemove(id string, purge bool) error {
 	sharer := ""
 	if !acc.Native {
 		if sharer, err = a.homeOwner(acc.Home, acc.ID); err != nil {
+			return err
+		}
+	}
+	deletes := purge && !acc.Native && sharer == "" &&
+		strings.HasPrefix(filepath.Clean(acc.Home), filepath.Clean(paths.DataDir())+string(filepath.Separator))
+	if deletes {
+		if err := a.noRunningSessions(acc); err != nil {
 			return err
 		}
 	}
@@ -935,7 +961,12 @@ func (a *app) accountRemove(id string, purge bool) error {
 	fmt.Printf("removed %s\n", id)
 	if sharer != "" {
 		fmt.Printf("home kept at %s: %s uses it too\n", shortHome(acc.Home), sharer)
-	} else if purge && !acc.Native && strings.HasPrefix(filepath.Clean(acc.Home), filepath.Clean(paths.DataDir())+string(filepath.Separator)) {
+	} else if deletes {
+		if acc.Provider == "claude" {
+			if err := claude.DeleteKeychainCredential(acc.Home); err != nil {
+				fmt.Fprintf(os.Stderr, "aiq: the login is still in the keychain as %q: %v\n", claude.KeychainService(acc.Home), err)
+			}
+		}
 		if err := os.RemoveAll(acc.Home); err != nil {
 			return err
 		}
@@ -993,19 +1024,8 @@ func (a *app) accountRename(oldID, newName string, keepHome bool) error {
 			return fmt.Errorf("%s is also the home of %s; pass --keep-home", shortHome(acc.Home), owner)
 		}
 	}
-	live, err := a.st.PruneLeases(pool.Hostname(), proc.Alive)
-	if err != nil {
+	if err := a.noRunningSessions(acc); err != nil {
 		return err
-	}
-	var busy []string
-	for _, l := range live {
-		if l.AccountID == acc.ID {
-			busy = append(busy, fmt.Sprintf("lease %d (%s, pid %d, %s)", l.ID, l.Mode, l.PID, shortHome(l.Cwd)))
-		}
-	}
-	if len(busy) > 0 {
-		return fmt.Errorf("%s has running sessions; end them first (long ones with aiq long stop <lease>):\n  %s",
-			acc.ID, strings.Join(busy, "\n  "))
 	}
 
 	keychain := false
