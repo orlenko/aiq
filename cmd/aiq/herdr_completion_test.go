@@ -84,6 +84,17 @@ func fixtureHC(ctx context.Context, args ...string) *exec.Cmd {
 	cmd.WaitDelay = time.Second
 	return cmd
 }
+
+// startFixtureCore starts the private core with the test's environment. One
+// that hc run starts by itself does not have it from 0.1.23 on.
+func startFixtureCore(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if out, err := fixtureHC(ctx, "server", "start", "--json").CombinedOutput(); err != nil {
+		t.Fatalf("private core start failed: %v: %s", err, out)
+	}
+}
 func stopFixtureCore(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -264,6 +275,7 @@ func TestNativeCompletionWaitsForHeldChild(t *testing.T) {
 			}
 		}
 	})
+	startFixtureCore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := fixtureHC(ctx, "run", "--bg", "--json", "--no-parent", "--cwd", root, "--", os.Args[0], "-test.run=^TestHerdrCompletionFixture$", "--", "runner").CombinedOutput()

@@ -49,6 +49,7 @@ jobs:
   # The tests that need a real Herdr core. A job of its own, so that a failed
   # download does not hide the other results.
   herdr:
+    name: herdr (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:

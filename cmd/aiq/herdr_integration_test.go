@@ -112,6 +112,7 @@ func TestHerdrAccountAndProviderRollover(t *testing.T) {
 		setFakeUsage(t, st, id, 10)
 	}
 	defer stopFixtureCore(t)
+	startFixtureCore(t)
 	startCtx, cancelStart := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelStart()
 	cmd := fixtureHC(startCtx, "run", "--bg", "--json", "--no-parent", "--cwd", root, "--", bin, "long", "--backend", "herdr", "claude", "--account", "fiction-a")
