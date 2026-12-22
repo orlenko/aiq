@@ -152,6 +152,11 @@ done
 		return all[0]
 	}
 	first := lease()
+	// A service can run without a UTF-8 locale, even if the session was
+	// started from an interactive shell.
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("LANG", "C")
+	t.Setenv("LC_CTYPE", "C")
 	run(bin, "switch", ".", "claude")
 	s := &longrun.Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}, AiqBin: bin, Logf: t.Logf}
 	s.Tick()

@@ -302,7 +302,7 @@ func SendPrompt(pane string, pid int, text string) error {
 			return "", 0, fmt.Errorf("tmux prompt is not available")
 		}
 		row := fmt.Sprint(y)
-		b, err := exec.Command("tmux", "capture-pane", "-p", "-t", pane, "-S", row, "-E", row).Output()
+		b, err := exec.Command("tmux", "-u", "capture-pane", "-p", "-t", pane, "-S", row, "-E", row).Output()
 		return strings.TrimRight(string(b), " \r\n"), x, err
 	}
 	before, x, err := line()

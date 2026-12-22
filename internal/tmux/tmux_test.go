@@ -252,6 +252,7 @@ func TestSwitchPromptRefusesDraftOrChangedPane(t *testing.T) {
 	t.Setenv("PATH", bin)
 	t.Setenv("MARKER", filepath.Join(bin, "submitted"))
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(`#!/bin/sh
+[ "$1" != "-u" ] || shift
 case "$1" in
 display-message) echo "%3 $CHILD 0 $MODE $X 0" ;;
 capture-pane) echo "> my draft" ;;

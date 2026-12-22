@@ -148,7 +148,7 @@ func TestObservationActualOwnedCommandHasFixedArgumentsAndBoundedOutput(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != "display-message\n-p\n-t\n%17\n#{pane_id}\t#{pane_pid}\t#{pane_dead}\n" {
+	if string(raw) != "-u\ndisplay-message\n-p\n-t\n%17\n#{pane_id}\t#{pane_pid}\t#{pane_dead}\n" {
 		t.Fatal("query arguments changed")
 	}
 	for _, mode := range []string{"huge", "stall"} {
