@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -308,7 +309,22 @@ func (u *Updater) update(in Install, latest, why string) string {
 }
 
 // install puts version in place and checks that it starts.
+// clearSetAside removes the copy of the package that a killed npm left. npm
+// renames the old package to .<name>-<hash> beside it before it installs, and
+// npm 10.9 and 11.4, for two, fail when that directory exists.
+func (in Install) clearSetAside() {
+	scope, name := filepath.Split(in.pkgDir())
+	left := regexp.MustCompile(`^\.` + regexp.QuoteMeta(name) + `-[A-Za-z0-9]{1,8}$`)
+	entries, _ := os.ReadDir(scope)
+	for _, e := range entries {
+		if e.IsDir() && left.MatchString(e.Name()) {
+			os.RemoveAll(filepath.Join(scope, e.Name()))
+		}
+	}
+}
+
 func (u *Updater) install(in Install, version string) error {
+	in.clearSetAside()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	// --prefix pins the target: npm's own idea of its global prefix can be

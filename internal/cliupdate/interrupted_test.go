@@ -14,7 +14,8 @@ import (
 )
 
 // fakeNPMScript is an npm that takes the package away, as the real one does,
-// and puts the asked version in place once the hold file is gone.
+// and puts the asked version in place once the hold file is gone. Like npm
+// 10.9 and 11.4, it fails when a killed install left its copy there.
 const fakeNPMScript = `#!/bin/sh
 [ "$1" = view ] && { echo 1.1.0; exit 0; }
 for spec; do :; done
@@ -22,6 +23,7 @@ version=${spec##*@}
 echo "$version" >> "$NPM_STATE/installs"
 scope="$4/lib/node_modules/@openai"
 if [ -d "$scope/codex" ]; then
+  [ -e "$scope/.codex-AbCd1234" ] && { echo "npm error ENOTEMPTY"; exit 190; }
   mv "$scope/codex" "$scope/.codex-AbCd1234" || exit 1
 fi
 echo $$ > "$NPM_STATE/pid.tmp"; mv "$NPM_STATE/pid.tmp" "$NPM_STATE/pid"
@@ -151,6 +153,34 @@ func TestInterruptedUpdateIsRepaired(t *testing.T) {
 	i.updater().Tick(time.Now())
 	if len(i.events) != 1 {
 		t.Fatalf("repaired twice: %q", i.events)
+	}
+}
+
+// npm can be ended after it has put part of the new package in place. The old
+// one is then still set aside, which makes npm's next install fail.
+func TestHalfInstalledPackageIsRepaired(t *testing.T) {
+	i, pid := interrupt(t)
+	syscall.Kill(pid, syscall.SIGKILL)
+	os.Remove(filepath.Join(i.state, "hold"))
+	scope := filepath.Join(filepath.Dir(filepath.Dir(i.bin)), "lib", "node_modules", "@openai")
+	other := filepath.Join(scope, ".codex-sdk-AbCd1234")
+	for _, dir := range []string{filepath.Join(scope, "codex"), other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(scope, "codex", "package.json"), []byte(`{"version":"1.1.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	i.updater().Tick(time.Now())
+	if got := i.installs(t); i.version() != "1.1.0" || got != "1.1.0 1.1.0" {
+		t.Fatalf("codex is at %q; installs %s; events %q", i.version(), got, i.events)
+	}
+	if out, err := exec.Command(i.bin, "--version").CombinedOutput(); err != nil {
+		t.Fatalf("codex does not start: %v: %s", err, out)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("another package's directory went too: %v", err)
 	}
 }
 
