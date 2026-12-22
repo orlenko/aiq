@@ -245,11 +245,17 @@ Run `aiq switch . codex` from another shell in the same workspace, or replace
 compatible model tier and launcher. aiq picks an eligible account there.
 The choice applies to one move. Later quota moves use normal routing.
 
-With the updated daemon running, the current agent finishes his turn and
-writes a handoff note. If already idle, the daemon sends a short request
-after the idle grace period. The next agent starts in the same terminal and
-workspace. He gets the note, which can include private task details or
-excerpts rebuilt from the conversation. He starts a fresh conversation.
+With the updated daemon running, a busy agent finishes his turn and writes
+a handoff note. If the session is already idle, the terminal determines
+when the handoff starts.
+
+- In native Herdr, the daemon sends a short request after the idle grace period.
+- In tmux, send your next message in the original session. The agent writes the
+  note at the end of that turn. aiq leaves any unsent draft alone.
+
+The next agent starts a fresh conversation in the same terminal and workspace.
+He gets the note, which can include private task details or excerpts rebuilt
+from the conversation.
 Check progress with `aiq long list`. If the destination becomes unavailable
 before the move, aiq cancels the switch and leaves the current session running.
 

@@ -88,7 +88,7 @@ func (s *Supervisor) RequestSwitch(l state.Lease, to string, now time.Time) erro
 }
 
 // SwitchInstruction is delivered by the hook, never pasted into a terminal.
-// Only a fixed cue is needed to start a turn in an already idle CLI.
+// Native Herdr can use a fixed cue to start a turn in an idle CLI.
 func SwitchInstruction(l state.Lease) string {
 	return fmt.Sprintf(transcript.AiqSwitchStart+"%s. Write a handoff note now to %s (create the directory if needed). Include the task, constraints, work completed, files changed, checks run, open issues and next steps. Omit credentials, tokens and private details. Another provider will read the note. "+transcript.AiqSwitchEnd, l.SwitchTo, HandoffPath(l.Workspace))
 }
@@ -137,7 +137,9 @@ func (s *Supervisor) evaluateSwitch(l state.Lease, now time.Time) {
 		s.takeoverTo(l, acc, now)
 		return
 	}
-	if silentLauncher(l) {
+	// tmux exposes the screen, not the provider's draft state. Leave
+	// the request for the next Stop hook without sending any keystrokes.
+	if !herdr.IsRef(l.Pane) || silentLauncher(l) {
 		return
 	}
 	if now.Unix()-l.DrainAt < s.Pool.Cfg.Long.IdleGraceSeconds {
@@ -151,19 +153,13 @@ func (s *Supervisor) evaluateSwitch(l state.Lease, now time.Time) {
 	if _, ok := s.unchanged(l); !ok {
 		return
 	}
-	s.promptResult(l, now, terminal.PromptHandoff(l.Pane, l.PID))
+	s.promptResult(l, now, herdr.SendIdle(l.Pane, l.PID, transcript.AiqSwitchCue))
 }
 
 func (s *Supervisor) promptResult(l state.Lease, now time.Time, err error) {
-	switch {
-	case err == nil, errors.Is(err, herdr.ErrSendUnconfirmed):
-		// The hook can run after the terminal RPC times out. Keep the
-		// claim until the hook or the acknowledgement deadline wins.
-	case errors.Is(err, tmux.ErrPromptBusy):
-		// No Enter. A later stop hook or a fresh empty composer can
-		// still service the request. Never undo a concurrent hook.
-		s.Pool.St.AdvanceSwitch(l, state.DrainSwitch, now)
-	default:
+	// The hook can run after the terminal RPC times out. Keep the
+	// claim until the hook or the acknowledgement deadline wins.
+	if err != nil && !errors.Is(err, herdr.ErrSendUnconfirmed) {
 		s.cancelSwitch(l, now, "terminal could not accept the handoff prompt")
 	}
 }

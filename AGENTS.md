@@ -111,6 +111,10 @@ or `.github/workflows/` is reviewed under the rules on its base commit.
 - 2026-12-21 (owner, direct Codex chat): for PR #220 only, fix the remaining
   handoff issues and allow one additional focused fix review. This exception
   ends after that review.
+- 2026-12-21 (owner, direct Codex chat): for PR #220, use the next turn for
+  idle tmux handoffs and retain automatic idle handoffs in native Herdr.
+  One focused review of this change is authorized. The exception ends
+  after that review.
 
 ## Review guidelines
 

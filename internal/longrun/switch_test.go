@@ -3,13 +3,13 @@ package longrun
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/orlenko/aiq/internal/herdr"
 	"github.com/orlenko/aiq/internal/state"
-	"github.com/orlenko/aiq/internal/tmux"
 )
 
 func TestSwitchProviderPairs(t *testing.T) {
@@ -112,6 +112,41 @@ func TestSwitchWaitsForWrapUpEvenIfBlocked(t *testing.T) {
 	}
 }
 
+func TestSwitchTmuxWaitsForStop(t *testing.T) {
+	h := newHoldPool(t, true, true)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.s.Pool.Cfg.Providers.Claude.Binary = bin
+	// The fixture already supplies pane liveness. Even reading the screen
+	// to guess whether a draft is present would be a regression.
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	t.Setenv("CALLS", calls)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(`#!/bin/sh
+echo "$1" >> "$CALLS"
+printf '%s\n' "$SCREEN"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	l := h.lease(t, func(l *state.Lease) {
+		l.SwitchTo, l.Drain, l.DrainManual = "claude", state.DrainSwitch, true
+		l.DrainAt = time.Now().Add(-10 * time.Minute).Unix()
+	})
+	for _, screen := range []string{"> ", "> my draft", "› \n  continuation", "› earlier\n  > ", "› earlier\ndraft\n\n> "} {
+		t.Setenv("SCREEN", screen)
+		got := h.tick(t, l.ID)
+		if got.Drain != state.DrainSwitch || got.SwitchTo != "claude" || got.DrainAt != l.DrainAt || len(h.moves) != 0 {
+			t.Fatal("idle switch changed before the next turn")
+		}
+		if _, err := os.Stat(calls); !os.IsNotExist(err) {
+			t.Fatal("idle switch tried to interact with tmux")
+		}
+	}
+}
+
 func TestSwitchPromptDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -119,8 +154,6 @@ func TestSwitchPromptDelivery(t *testing.T) {
 		hookFirst bool
 		want      string
 	}{
-		{"late draft", tmux.ErrPromptBusy, false, state.DrainSwitch},
-		{"draft racing hook", tmux.ErrPromptBusy, true, state.DrainSwitchWriting},
 		{"delayed acknowledgement", herdr.ErrSendUnconfirmed, false, state.DrainRequested},
 		{"hook before acknowledgement", herdr.ErrSendUnconfirmed, true, state.DrainSwitchWriting},
 		{"generation changed", herdr.ErrGenerationChanged, false, state.DrainNone},
@@ -146,11 +179,6 @@ func TestSwitchPromptDelivery(t *testing.T) {
 				h.s.evaluateSwitch(got, now.Add(time.Minute))
 				if ok, err := h.st.AdvanceSwitch(got, state.DrainSwitchWriting, now.Add(time.Minute)); err != nil || !ok {
 					t.Fatal("late hook lost its claim", err)
-				}
-			}
-			if tc.want == state.DrainSwitch {
-				if ok, err := h.st.AdvanceSwitch(got, state.DrainSwitchWriting, now); err != nil || !ok {
-					t.Fatal("next natural turn lost its handoff", err)
 				}
 			}
 		})

@@ -19,6 +19,7 @@ import (
 	"github.com/orlenko/aiq/internal/pool"
 	"github.com/orlenko/aiq/internal/state"
 	"github.com/orlenko/aiq/internal/testenv"
+	"github.com/orlenko/aiq/internal/transcript"
 )
 
 // Drive the CLI, daemon tick, provider hooks and replacement in an isolated
@@ -72,6 +73,9 @@ touch "$SWITCH_ROOT/started"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$SWITCH_ROOT/input"
   hook userpromptsubmit > "$SWITCH_ROOT/instruction"
+  if [ ! -s "$SWITCH_ROOT/instruction" ]; then
+    hook stop > "$SWITCH_ROOT/instruction"
+  fi
   mkdir -p "$(dirname "$SWITCH_NOTE")"
   printf 'fixture handoff\n' > "$SWITCH_NOTE"
   hook stop
@@ -157,15 +161,36 @@ done
 	t.Setenv("LC_ALL", "C")
 	t.Setenv("LANG", "C")
 	t.Setenv("LC_CTYPE", "C")
-	run(bin, "switch", ".", "claude")
+	message := run(bin, "switch", ".", "claude")
 	s := &longrun.Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}, AiqBin: bin, Logf: t.Logf}
 	s.Tick()
+	wantInput := transcript.AiqSwitchCue
+	if backend == "tmux" {
+		if !strings.Contains(message, "next message") {
+			t.Fatal("missing idle tmux instructions")
+		}
+		s.Tick()
+		if l := lease(); l.Drain != state.DrainSwitch || l.SwitchTo != "claude" || l.PID != first.PID || l.InTurn() {
+			t.Fatal("idle tmux session did not wait for a turn")
+		}
+		if _, err := os.Stat(filepath.Join(root, "input")); !os.IsNotExist(err) {
+			t.Fatal("daemon submitted input to tmux")
+		}
+		// Simulate the user's next message on the isolated server.
+		wantInput = "finish my turn"
+		run("tmux", "send-keys", "-t", first.Pane, "-l", wantInput)
+		run("tmux", "send-keys", "-t", first.Pane, "Enter")
+	}
 	await("finished")
 	if l := lease(); l.Drain != state.DrainSwitchReady || l.SwitchTo != "claude" || l.PID != first.PID || l.InTurn() {
 		t.Fatalf("wrong handoff state: %+v", l)
 	}
-	if out := await("instruction"); !strings.Contains(out, "switch to claude") || !strings.Contains(out, "handoff note") {
+	out := await("instruction")
+	if !strings.Contains(out, "switch to claude") || !strings.Contains(out, "handoff note") {
 		t.Fatalf("instruction: %s", out)
+	}
+	if backend == "tmux" && !strings.Contains(out, `"decision":"block"`) {
+		t.Fatal("expected the stop hook to request the note after the user's turn")
 	}
 	s.Tick()
 	if out := await("args"); !strings.Contains(out, "at the user's request") || !strings.Contains(out, "Read the handoff note") || !strings.Contains(out, "--model\nopus") {
@@ -185,7 +210,7 @@ done
 	} else if first.Pane != second.Pane {
 		t.Fatal("changed pane")
 	}
-	if strings.Count(await("input"), "handoff note") != 1 {
-		t.Fatal("expected one prompt")
+	if await("input") != wantInput+"\n" {
+		t.Fatal("unexpected input to provider")
 	}
 }

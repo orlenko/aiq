@@ -9,7 +9,6 @@ import (
 
 	"github.com/orlenko/aiq/internal/herdr"
 	"github.com/orlenko/aiq/internal/tmux"
-	"github.com/orlenko/aiq/internal/transcript"
 )
 
 func Current() string { return herdr.Current() }
@@ -72,17 +71,4 @@ func Owns(ref string, pid int) bool {
 		return err == nil && r.Target() == ref && r.PID == pid && r.State == "running"
 	}
 	return Observe(context.Background(), ObservationTarget{Ref: ref, PID: pid}) == Running
-}
-
-// PromptHandoff submits no path, account, model, or user-controlled text.
-// The turn hook provides the actual instructions against the current lease.
-func PromptHandoff(ref string, pid int) error {
-	const cue = transcript.AiqSwitchCue
-	if herdr.IsRef(ref) {
-		return herdr.SendIdle(ref, pid, cue)
-	}
-	if !Owns(ref, pid) {
-		return errors.New("tmux child changed")
-	}
-	return tmux.SendPrompt(ref, pid, cue)
 }

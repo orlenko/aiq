@@ -373,6 +373,9 @@ func standing(l state.Lease, f facts) (label, line string) {
 		status := "waiting for the current turn to finish"
 		if !l.InTurn() {
 			status = "waiting to request a handoff note"
+			if !herdr.IsRef(l.Pane) {
+				status = "waiting for your next turn in tmux"
+			}
 		}
 		switch l.Drain {
 		case state.DrainSwitchWriting, state.DrainDraining:

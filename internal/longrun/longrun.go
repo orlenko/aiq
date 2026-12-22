@@ -475,7 +475,7 @@ func (s *Supervisor) evaluate(l state.Lease, now time.Time) {
 			st.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf("lease %d: pane %s is gone, released", l.ID, l.Pane), now)
 			return
 		}
-		if l.Provider == "codex" {
+		if l.Provider == "codex" && l.SwitchTo == "" {
 			s.dismissRateLimitPrompt(l, now)
 		}
 	}

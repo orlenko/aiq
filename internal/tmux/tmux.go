@@ -290,151 +290,15 @@ func SelectPane(pane string) error {
 	return err
 }
 
-// ErrPromptBusy means Enter was withheld. A later turn can still supply
-// the note through its stop hook.
-var ErrPromptBusy = errors.New("tmux prompt is not empty")
-
-// promptRow reads a styled capture. For an empty prompt, a faint suggestion
-// starting at the cursor is decoration. Always retain normal draft text.
-func promptRow(row string, x int) (string, bool) {
-	var visible []rune
-	faint := false
-	for len(row) > 0 {
-		plain, rest, styled := strings.Cut(row, "\x1b")
-		if !faint {
-			visible = append(visible, []rune(plain)...)
-		}
-		if !styled {
-			break
-		}
-		attrs, tail, ok := strings.Cut(rest, "m")
-		if !ok || !strings.HasPrefix(attrs, "[") {
-			return "", false
-		}
-		row = tail
-	attributes:
-		for _, attr := range strings.Split(attrs[1:], ";") {
-			switch attr {
-			case "", "0", "22":
-				faint = false
-			case "2":
-				faint = len(visible) == x
-			case "38", "48", "58":
-				// A color's mode, index or RGB component can also be 2.
-				break attributes
-			}
-		}
-	}
-	return strings.TrimRight(string(visible), " "), true
-}
-
-// Check both sides of the cursor. Continuations can contain what looks
-// like a prompt, and a blank first line can have draft text below it.
-func composer(screen string, width, x, y int) (string, bool) {
-	rows := strings.Split(screen, "\n")
-	if y < 0 || y >= len(rows) {
-		return "", false
-	}
-	rule := func(row string) bool {
-		return strings.Trim(row, "─") == "" && strings.Count(row, "─") == width
-	}
-	// Require a blank row or a full-width separator above the prompt.
-	// Even across blank lines, reject an earlier prompt in the same block.
-	for i := y - 1; i >= 0; i-- {
-		line, ok := promptRow(rows[i], -1)
-		if !ok {
-			return "", false
-		}
-		if line == "" {
-			continue
-		}
-		trimmed := strings.TrimSpace(line)
-		if !rule(line) && (i == y-1 || strings.HasPrefix(trimmed, ">") ||
-			strings.HasPrefix(trimmed, "›") || strings.HasPrefix(trimmed, "❯")) {
-			return "", false
-		}
-		if !strings.HasPrefix(line, " ") {
-			break
-		}
-	}
-	for _, row := range rows[y+1:] {
-		line, ok := promptRow(row, 0)
-		if !ok {
-			return "", false
-		}
-		if line == "" {
-			continue
-		}
-		if rule(line) {
-			break
-		}
-		return "", false
-	}
-	return promptRow(rows[y], x)
-}
-
-func emptyPrompt(p string, x int) (string, bool) {
-	// Only a left-edge marker followed by one space. In particular, a
-	// quoted line in a multiline draft is indented by the composer.
-	if x != 2 {
-		return "", false
-	}
-	switch p {
-	case "›", "❯", ">":
-		return p, true
-	}
-	return "", false
-}
-
-// SendPrompt only submits the cue when a provider's empty prompt is at
-// the cursor and the resulting line contains exactly that cue. A draft,
-// editor, copy mode, wrapped line or changed pane must not receive Enter.
-func SendPrompt(pane string, pid int, text string) error {
-	line := func(before bool) (string, int, error) {
-		out, err := run("display-message", "-p", "-t", pane, "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y} #{pane_width}")
-		var id string
-		var child, dead, mode, x, y, width int
-		if n, _ := fmt.Sscan(out, &id, &child, &dead, &mode, &x, &y, &width); err != nil || n != 7 || id != pane || child != pid || dead != 0 || mode != 0 {
-			return "", 0, fmt.Errorf("tmux prompt is not available")
-		}
-		if before && x+len(text) >= width {
-			return "", 0, ErrPromptBusy
-		}
-		b, err := exec.Command("tmux", "-u", "capture-pane", "-e", "-p", "-t", pane).Output()
-		if err != nil {
-			return "", 0, err
-		}
-		if !before {
-			x = -1 // After typing, require the whole line including any faint text.
-		}
-		value, ok := composer(string(b), width, x, y)
-		if !ok {
-			return "", 0, ErrPromptBusy
-		}
-		return value, x, nil
-	}
-	before, x, err := line(true)
-	if err != nil {
-		return err
-	}
-	prefix, empty := emptyPrompt(before, x)
-	if !empty {
-		return ErrPromptBusy
-	}
+// SendLine types a line into the pane, as a user would.
+func SendLine(pane, text string) error {
 	if _, err := run("send-keys", "-t", pane, "-l", text); err != nil {
 		return err
 	}
 	// A TUI treats text that arrives in one burst as a paste; give it a
 	// moment before the Enter or the line stays in the composer.
 	time.Sleep(500 * time.Millisecond)
-	after, _, err := line(false)
-	if err != nil {
-		return err
-	}
-	if after != prefix+" "+text {
-		return ErrPromptBusy
-	}
-	_, err = run("send-keys", "-t", pane, "Enter")
+	_, err := run("send-keys", "-t", pane, "Enter")
 	return err
 }
 

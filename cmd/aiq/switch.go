@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/orlenko/aiq/internal/herdr"
 	"github.com/orlenko/aiq/internal/longrun"
 	"github.com/orlenko/aiq/internal/pool"
 	"github.com/orlenko/aiq/internal/proc"
@@ -34,5 +35,8 @@ func cmdSwitch(args []string) error {
 		return err
 	}
 	fmt.Printf("lease %d (%q): switch from %s to %s requested. The new session will receive a handoff note in the same terminal. Check aiq long list for progress.\n", l.ID, l.Workspace, l.Provider, args[1])
+	if !herdr.IsRef(l.Pane) && !l.InTurn() {
+		fmt.Println("This tmux session is idle. Send your next message there to trigger the handoff at the end of that turn.")
+	}
 	return nil
 }
