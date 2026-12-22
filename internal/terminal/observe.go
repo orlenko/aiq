@@ -117,7 +117,8 @@ func observeTmux(ctx context.Context, ref string) (string, error) {
 	if !observationPane(ref) {
 		return "", errors.New("invalid terminal observation")
 	}
-	cmd := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", ref, "#{pane_id}\t#{pane_pid}\t#{pane_dead}")
+	// Without a UTF-8 locale a tmux client prints the tabs as underscores.
+	cmd := exec.CommandContext(ctx, "tmux", "-u", "display-message", "-p", "-t", ref, "#{pane_id}\t#{pane_pid}\t#{pane_dead}")
 	cmd.WaitDelay = observationTimeout
 	out := &observationOutput{}
 	cmd.Stdout = out

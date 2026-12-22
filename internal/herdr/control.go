@@ -397,3 +397,28 @@ func InfoWithin(ref string, timeout time.Duration) (Record, error) {
 	r, err := callFor(ref, "info", request{}, timeout)
 	return r.Record, err
 }
+
+// ErrSendUnconfirmed means the terminal may already have received the cue.
+// Only the provider's turn hook can confirm delivery.
+var ErrSendUnconfirmed = errors.New("Herdr did not confirm prompt delivery")
+
+// SendIdle targets only the recorded live generation and asks the pinned
+// core to check that the terminal is idle and respect unfinished drafts.
+func SendIdle(ref string, pid int, text string) error {
+	if _, err := mutationGeneration(ref); err != nil {
+		return err
+	}
+	r, err := Info(ref)
+	if err != nil || r.State != "running" || r.Target() != ref || r.PID != pid || pid <= 0 {
+		return ErrGenerationChanged
+	}
+	if err := r.Core.verify(); err != nil {
+		return err
+	}
+	if err := exchange(r.Core.Socket, "terminal.send", map[string]any{
+		"terminal": r.Core.Terminal, "text": text, "if": "idle", "force": false, "wait": false,
+	}, nil, callTimeout); err != nil {
+		return ErrSendUnconfirmed
+	}
+	return nil
+}

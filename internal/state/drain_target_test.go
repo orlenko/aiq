@@ -107,3 +107,48 @@ func TestRequestDrainTargetPublishesOnlyAfterPreparationAndRollsBackFailure(t *t
 		})
 	}
 }
+
+func TestSwitchClaimsOnlyOneLeaseAndTurn(t *testing.T) {
+	st := openTemp(t)
+	l := Lease{ID: 7, StartedAt: 123, PID: 42, Hostname: "fixture", AccountID: "codex/one", Mode: ModeLong, Workspace: "/invented", Pane: "%8"}
+	if _, err := st.AddLease(l); err != nil {
+		t.Fatal(err)
+	}
+	target, err := st.GetLeaseTarget(l.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	retire := func() error { calls++; return nil }
+	now := time.Now()
+	stale := target
+	stale.PID++
+	if ok, err := st.RequestSwitchTarget(stale, "claude", now, retire); ok || err != nil {
+		t.Fatalf("accepted stale request: %v", err)
+	}
+	if ok, err := st.RequestSwitchTarget(target, "claude", now, retire); !ok || err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.RequestSwitchTarget(target, "agy", now, retire); ok || err != nil {
+		t.Fatalf("replaced pending switch: %v", err)
+	}
+	if ok, err := st.RequestDrainTarget(target, now, retire); ok || err != nil || calls != 1 {
+		t.Fatalf("conflicting drain retired a note: %d %v", calls, err)
+	}
+	l, err = st.GetLease(l.ID)
+	if err != nil || l.SwitchTo != "claude" || l.Drain != DrainSwitch {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if err := st.MarkTurn(l.ID, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkTurn(l.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.AdvanceSwitch(l, DrainRequested, now); ok || err != nil {
+		t.Fatalf("prompt raced a turn: %v", err)
+	}
+	if l, err = st.GetLease(l.ID); err != nil || !l.InTurn() {
+		t.Fatalf("same-second turn missed: %+v %v", l, err)
+	}
+}

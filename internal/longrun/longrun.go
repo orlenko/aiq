@@ -142,9 +142,10 @@ const (
 
 // noteChoice is what prepareNote decided, for the prompt.
 type noteChoice struct {
-	offer   noteOffer
-	at      string   // where a rebuilt note is, if not the workspace's note path
-	earlier []string // the earlier notes a rebuilt note names, from aiq and not from its text
+	directed bool
+	offer    noteOffer
+	at       string   // where a rebuilt note is, if not the workspace's note path
+	earlier  []string // the earlier notes a rebuilt note names, from aiq and not from its text
 }
 
 // noteAuthority keeps a note from speaking for the person. A successor starting
@@ -171,6 +172,8 @@ func takeoverPrompt(workspace string, resumed bool, from string, choice noteChoi
 	var b strings.Builder
 	if resumed {
 		b.WriteString(transcript.AiqResumeNudge)
+	} else if choice.directed {
+		fmt.Fprintf(&b, "%s%s session at the user's request. ", transcript.AiqHandoffNudge, from)
 	} else {
 		fmt.Fprintf(&b, "%s%s session that ran out of quota. ", transcript.AiqHandoffNudge, from)
 	}
@@ -472,9 +475,13 @@ func (s *Supervisor) evaluate(l state.Lease, now time.Time) {
 			st.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf("lease %d: pane %s is gone, released", l.ID, l.Pane), now)
 			return
 		}
-		if l.Provider == "codex" {
+		if l.Provider == "codex" && l.SwitchTo == "" {
 			s.dismissRateLimitPrompt(l, now)
 		}
+	}
+	if l.SwitchTo != "" {
+		s.evaluateSwitch(l, now)
+		return
 	}
 	remaining, until, blocked := s.ownHeadroom(l, now)
 	drainPct := s.Pool.Cfg.Long.DrainPct
@@ -626,6 +633,9 @@ func (s *Supervisor) dismissRateLimitPrompt(l state.Lease, now time.Time) {
 
 // successor picks the account a long lease moves to.
 func (s *Supervisor) successor(l state.Lease, now time.Time) (state.Account, error) {
+	if l.SwitchTo != "" {
+		return s.switchAccount(l, now)
+	}
 	// Search every fallback provider above the normal drain floor first.
 	// Only when none qualifies may a nearly empty account be used as a last
 	// resort, and only once the current account is blocked outright. Until
@@ -799,15 +809,12 @@ func (s *Supervisor) idle(l state.Lease, remaining float64, now time.Time) {
 // a prompt typed meanwhile, a hook, or a prune would make acting on it wrong.
 func (s *Supervisor) unchanged(l state.Lease) (state.Lease, bool) {
 	cur, err := s.Pool.St.GetLease(l.ID)
-	if err != nil || cur.StartedAt != l.StartedAt || cur.Drain != l.Drain || cur.DrainAt != l.DrainAt || cur.TurnStartedAt != l.TurnStartedAt {
+	if err != nil || cur.StartedAt != l.StartedAt || cur.Drain != l.Drain || cur.DrainAt != l.DrainAt || cur.TurnStartedAt != l.TurnStartedAt || cur.TurnEndedAt != l.TurnEndedAt || cur.SwitchTo != l.SwitchTo || cur.PID != l.PID || cur.Pane != l.Pane {
 		return l, false
 	}
 	// Reading current state must not renew a stale native decision into
 	// authority over another generation or a newly selected backend.
-	if herdr.IsRef(l.Pane) || herdr.IsRef(cur.Pane) {
-		if cur.Pane != l.Pane || cur.PID != l.PID {
-			return l, false
-		}
+	if herdr.IsRef(l.Pane) {
 		if _, generation, err := herdr.ParseRef(l.Pane); err != nil || generation == 0 {
 			return l, false
 		}
@@ -824,9 +831,7 @@ func (s *Supervisor) unchanged(l state.Lease) (state.Lease, bool) {
 // wait, or not at all when empty, and w is kept for the lease's standing.
 func (s *Supervisor) waitForSuccessor(l state.Lease, now time.Time, w waiting) {
 	st := s.leaseStore(l)
-	switch l.Drain {
-	case state.DrainNone, state.DrainRequested, state.DrainWaiting:
-	default:
+	if l.SwitchTo == "" && l.Drain != state.DrainNone && l.Drain != state.DrainRequested && l.Drain != state.DrainWaiting {
 		st.SetLeaseDrain(l.ID, state.DrainWaiting, now)
 		l.Drain, l.DrainAt = state.DrainWaiting, now.Unix()
 	}
@@ -908,6 +913,9 @@ func (s *Supervisor) takeoverTo(l state.Lease, acc state.Account, now time.Time)
 	}
 	l, ok := s.unchanged(l)
 	if !ok {
+		return
+	}
+	if l.SwitchTo != "" && acc.Provider != l.SwitchTo {
 		return
 	}
 	if s.move != nil {
@@ -1023,8 +1031,20 @@ func (s *Supervisor) moveTo(l state.Lease, acc state.Account, now time.Time) {
 	}
 	launch := func(resume bool) error {
 		offer := s.prepareNote(l, resume, now)
-		args := s.successorArgs(l, acc, launcher, title, resume, takeoverPrompt(l.Workspace, resume, l.Provider, offer))
-		if herdr.IsRef(l.Pane) {
+		offer.directed = l.SwitchTo != ""
+		prompt := takeoverPrompt(l.Workspace, resume, l.Provider, offer)
+		if offer.directed {
+			if !retryingSwitch(l) && !terminal.Owns(l.Pane, l.PID) {
+				return fmt.Errorf("switch terminal changed")
+			}
+			if _, ok := s.unchanged(l); !ok {
+				return fmt.Errorf("switch lease changed")
+			}
+		}
+		args := s.successorArgs(l, acc, launcher, title, resume, prompt)
+		if offer.directed {
+			s.Logf("lease %d: switch to %s", l.ID, acc.Provider)
+		} else if herdr.IsRef(l.Pane) {
 			s.Logf("lease %d: start native Herdr successor", l.ID)
 		} else {
 			s.Logf("lease %d: respawn %s in %s: %s", l.ID, l.Pane, l.Workspace, tmux.Quote(args))
@@ -1042,6 +1062,9 @@ func (s *Supervisor) moveTo(l state.Lease, acc state.Account, now time.Time) {
 		}
 		if !exists || running {
 			return false, ""
+		}
+		if l.SwitchTo != "" {
+			return true, "provider exited"
 		}
 		return true, terminal.Diagnostic(l.Pane)
 	}
@@ -1084,9 +1107,21 @@ func (s *Supervisor) moveTo(l state.Lease, acc state.Account, now time.Time) {
 // resume names the session, and its transcript only when the file is that
 // session's own.
 func (s *Supervisor) successorArgs(l state.Lease, acc state.Account, launcher, title string, resume bool, nudge string) []string {
+	order := fallbackOrder(l, s.Pool.Cfg.Long.Fallback)
+	if l.SwitchTo != "" {
+		seen := map[string]bool{acc.Provider: true}
+		next := []string{acc.Provider}
+		for _, p := range order {
+			if !seen[p] {
+				next = append(next, p)
+				seen[p] = true
+			}
+		}
+		order = next
+	}
 	args := []string{s.AiqBin, "run", acc.Provider, "--long", "--account", acc.Name,
 		"--takeover", fmt.Sprintf("%d", l.ID),
-		"--fallback", strings.Join(fallbackOrder(l, s.Pool.Cfg.Long.Fallback), ",")}
+		"--fallback", strings.Join(order, ",")}
 	if launcher != "" {
 		args = append(args, "--launcher", launcher)
 	}
@@ -1431,7 +1466,7 @@ func splitArgs(s string) []string {
 }
 
 func (s *Supervisor) leaseStore(l state.Lease) *state.Store {
-	if herdr.IsRef(l.Pane) {
+	if herdr.IsRef(l.Pane) || l.SwitchTo != "" {
 		return s.Pool.St.ForLease(l, 0)
 	}
 	return s.Pool.St

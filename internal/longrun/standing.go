@@ -369,6 +369,23 @@ func standing(l state.Lease, f facts) (label, line string) {
 		return acc + " · cannot move", fmt.Sprintf("no launcher for %s in the %q chain, so it cannot move there", f.wait.provider, f.wait.launcher)
 	case f.wait.key == waitRespawn:
 		return acc + " · cannot move", "the move could not start in its pane; see the daemon log"
+	case l.SwitchTo != "":
+		status := "waiting for the current turn to finish"
+		if !l.InTurn() {
+			status = "waiting to request a handoff note"
+			if !herdr.IsRef(l.Pane) {
+				status = "waiting for your next turn in tmux"
+			}
+		}
+		switch l.Drain {
+		case state.DrainSwitchWriting, state.DrainDraining:
+			status = "writing a handoff note"
+		case state.DrainRequested:
+			status = "waiting for the prompt hook"
+		case state.DrainSwitchReady, state.DrainReady, state.DrainWaiting:
+			status = "waiting to start the new session"
+		}
+		return acc + " · switching to " + l.SwitchTo, "switch to " + l.SwitchTo + ": " + status
 	case !f.found && f.none != nil:
 		label = acc + " · "
 		if f.blocked {
@@ -514,6 +531,9 @@ func (s *Supervisor) show(l state.Lease, label, line string, now time.Time) {
 // lease's fallback list, or its provider then long.fallback, with the last
 // resorts last and each provider once.
 func (s *Supervisor) providerOrder(l state.Lease) []string {
+	if l.SwitchTo != "" {
+		return []string{l.SwitchTo}
+	}
 	order := strings.Split(l.Fallback, ",")
 	if l.Fallback == "" {
 		order = append([]string{l.Provider}, s.Pool.Cfg.Long.Fallback...)

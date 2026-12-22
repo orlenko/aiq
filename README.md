@@ -228,7 +228,9 @@ aiq long auto resume [--account <name>] [<id>]
 aiq long resume [--account <name>] [<id>]
                                     the same, as it ran: no forced bypass or tier
 aiq long list                       leases, pane, drain state, idle/busy, why it waits
-aiq long drain .                    move this workspace's session now
+aiq switch . claude                 hand off this workspace's session to Claude
+aiq switch 42 agy                   hand off lease 42 to Antigravity
+aiq long drain .                    request a move using the normal fallback order
 aiq long drain <lease-id> --started <unix-seconds>
                                     request wrap-up for that recorded lease
 aiq long attach                     re-attach
@@ -237,7 +239,27 @@ aiq long attach <lease-id> [--started <unix-seconds>]
 aiq long stop .                     end it
 ```
 
-`aiq long list` supplies the lease ID. A copied `--started` value must match
+Run `aiq switch . codex` from another shell in the same workspace, or replace
+`.` with the lease ID from `aiq long list`. Choose a different provider from
+`claude`, `codex` and `agy`. The session must allow that provider and have a
+compatible model tier and launcher. aiq picks an eligible account there.
+The choice applies to one move. Later quota moves use normal routing.
+
+With the updated daemon running, a busy agent finishes his turn and writes
+a handoff note. If the session is already idle, the terminal determines
+when the handoff starts.
+
+- In native Herdr, the daemon sends a short request after the idle grace period.
+- In tmux, send your next message in the original session. The agent writes the
+  note at the end of that turn. aiq leaves any unsent draft alone.
+
+The next agent starts a fresh conversation in the same terminal and workspace.
+He gets the note, which can include private task details or excerpts rebuilt
+from the conversation.
+Check progress with `aiq long list`. If the destination becomes unavailable
+before the move, aiq cancels the switch and leaves the current session running.
+
+A copied `--started` value must match
 that lease's Unix start time. Exact attachment reads existing state and prints
 the quoted workspace and account before opening the saved terminal. Tmux lookup
 uses the caller's current/default server; another server context refuses.

@@ -3,6 +3,7 @@
 package terminal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -58,4 +59,16 @@ func Diagnostic(ref string) string {
 		return "Herdr state unavailable"
 	}
 	return fmt.Sprintf("Herdr %s, generation %d, pid %d", r.State, r.Generation, r.PID)
+}
+
+// Owns checks the child, including the generation for a native terminal.
+func Owns(ref string, pid int) bool {
+	if ref == "" || pid <= 0 {
+		return false
+	}
+	if herdr.IsRef(ref) {
+		r, err := herdr.Info(ref)
+		return err == nil && r.Target() == ref && r.PID == pid && r.State == "running"
+	}
+	return Observe(context.Background(), ObservationTarget{Ref: ref, PID: pid}) == Running
 }

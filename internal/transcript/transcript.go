@@ -342,6 +342,9 @@ func parseTime(s string) time.Time {
 // The prompts aiq types into a session it moved to a fresh account start
 // with these; longrun builds its prompts from them so the two never drift.
 const (
+	AiqSwitchCue    = "Please write the requested aiq handoff note now."
+	AiqSwitchStart  = "aiq: the user requested a switch to "
+	AiqSwitchEnd    = "End this turn after writing it so aiq can switch."
 	AiqResumeNudge  = "aiq moved this session to a fresh quota account; the conversation above is yours. "
 	AiqHandoffNudge = "aiq is handing a long-running task over to you from a "
 )
@@ -369,6 +372,8 @@ const (
 func prefixSource(text string) Source {
 	t := strings.TrimSpace(text)
 	switch {
+	case t == AiqSwitchCue, strings.HasPrefix(t, AiqSwitchStart) && strings.HasSuffix(t, AiqSwitchEnd):
+		return Aiq
 	case strings.HasPrefix(t, strings.TrimSpace(AiqResumeNudge)), strings.HasPrefix(t, AiqHandoffNudge), strings.HasPrefix(t, AiqDrainNudge) && strings.HasSuffix(t, AiqDrainEnd):
 		return Aiq
 	case strings.HasPrefix(t, peerPrefix):

@@ -123,6 +123,9 @@ Long-running sessions (supervised, moved between accounts before they run dry):
                                     explicitly choose the backend for a new session;
                                     the default follows the terminal, including menu starts
                                     (native sessions end if their terminal is killed)
+  aiq switch <.|lease-id> claude|codex|agy
+    Ask this long session to write a handoff note and continue on the named provider.
+    Idle tmux sessions wait for your next turn. Native Herdr can start the handoff automatically.
   aiq long list | attach | drain <lease|.> | stop <lease|.>
   aiq long attach <lease-id> [--started <unix-seconds>]
                                     attach the recorded local lease; optional copied-start guard
@@ -291,6 +294,8 @@ func main() {
 		err = cmdDoctor(args)
 	case "long":
 		err = cmdLong(args)
+	case "switch":
+		err = cmdSwitch(args)
 	case "resume":
 		err = cmdResume(args)
 	case "convo":

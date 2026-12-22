@@ -151,13 +151,18 @@ func processHook(provider, event string, input []byte, leaseID int64, pane strin
 		// Antigravity fires this before every model call of a turn; the
 		// first one starts the turn and the rest keep it going.
 		if provider != "agy" || !l.InTurn() {
-			st.MarkTurn(l.ID, true, now)
+			if err := st.MarkTurn(l.ID, true, now); err != nil {
+				return
+			}
+			l.TurnStartedAt = now.Unix()
+			l.TurnEndedAt = 0
 		}
 		if l.Drain == state.DrainRequested {
-			remaining, until := currentHeadroom(st, l)
-			st.SetLeaseDrain(l.ID, state.DrainDraining, now)
+			instruction := beginWrapUp(st, l, now)
+			if instruction == "" {
+				return
+			}
 			st.LogEvent(provider, l.AccountID, "long", fmt.Sprintf("lease %d: wrap-up injected at prompt", l.ID), now)
-			instruction := longrun.DrainInstruction(l.Workspace, remaining, until)
 			var out map[string]any
 			if provider == "agy" {
 				out = map[string]any{"injectSteps": []map[string]any{{"ephemeralMessage": instruction}}}
@@ -170,27 +175,58 @@ func processHook(provider, event string, input []byte, leaseID int64, pane strin
 			json.NewEncoder(output).Encode(out)
 		}
 	case "stop":
-		st.MarkTurn(l.ID, false, now)
+		// A switch that continues this turn to write the note must stay
+		// busy. Publishing an idle lease first could also wake the daemon.
+		continuing := l.SwitchTo != "" && !payload.StopHookActive &&
+			(l.Drain == state.DrainSwitch || l.Drain == state.DrainRequested)
+		if !continuing {
+			if err := st.MarkTurn(l.ID, false, now); err != nil {
+				return
+			}
+			l.TurnEndedAt = now.Unix()
+		}
 		switch l.Drain {
-		case state.DrainRequested:
+		case state.DrainRequested, state.DrainSwitch:
 			if payload.StopHookActive {
 				// Already continuing because of a stop hook; do not stack.
 				return
 			}
-			remaining, until := currentHeadroom(st, l)
-			st.SetLeaseDrain(l.ID, state.DrainDraining, now)
+			instruction := beginWrapUp(st, l, now)
+			if instruction == "" {
+				if continuing {
+					st.ForLease(l, 0).MarkTurn(l.ID, false, now)
+				}
+				return
+			}
 			st.LogEvent(provider, l.AccountID, "long", fmt.Sprintf("lease %d: wrap-up injected at turn end", l.ID), now)
 			decision := "block"
 			if provider == "agy" {
 				decision = "continue"
 			}
-			out := map[string]any{"decision": decision, "reason": longrun.DrainInstruction(l.Workspace, remaining, until)}
+			out := map[string]any{"decision": decision, "reason": instruction}
 			json.NewEncoder(output).Encode(out)
+		case state.DrainSwitchWriting:
+			st.AdvanceSwitch(l, state.DrainSwitchReady, now)
 		case state.DrainDraining:
 			st.SetLeaseDrain(l.ID, state.DrainReady, now)
 			st.LogEvent(provider, l.AccountID, "long", fmt.Sprintf("lease %d: wrap-up finished, ready for takeover", l.ID), now)
 		}
 	}
+}
+
+func beginWrapUp(st *state.Store, l state.Lease, now time.Time) string {
+	if l.SwitchTo != "" {
+		if !longrun.SwitchProvider(l.SwitchTo) {
+			return ""
+		}
+		if ok, err := st.AdvanceSwitch(l, state.DrainSwitchWriting, now); err != nil || !ok {
+			return ""
+		}
+		return longrun.SwitchInstruction(l)
+	}
+	remaining, until := currentHeadroom(st, l)
+	st.SetLeaseDrain(l.ID, state.DrainDraining, now)
+	return longrun.DrainInstruction(l.Workspace, remaining, until)
 }
 
 // currentHeadroom reads the tightest binding window for the hook's message.
