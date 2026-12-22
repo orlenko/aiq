@@ -486,3 +486,55 @@ func TestAppHistorySearchReaderMessagesAcrossPages(t *testing.T) {
 		}
 	}
 }
+
+// The words of a query may be apart, but in one message; a message with them as one phrase
+// is the one that opens, wherever it is in the session.
+func TestAppHistorySearchWords(t *testing.T) {
+	env := newAppInteractiveFixture(t).env
+	projects := t.TempDir()
+	env.input.roots = func(context.Context) (transcript.Roots, error) {
+		return transcript.Roots{ClaudeProjects: []string{projects}}, nil
+	}
+	reply := func(text string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"text","text":"` + text + `"}]}}`
+	}
+	for i, replies := range [][]string{
+		{"The harbor has a red gate.", "Paint the red harbor."}, // words, then the phrase
+		{"A harbor, once red."},                                 // words only
+		{"Only red here.", "Only the harbor here."},             // in two messages
+	} {
+		id := appHistoryFixtureID(8, i)
+		path := filepath.Join(projects, "invented", id+".jsonl")
+		var lines []string
+		for _, r := range replies {
+			lines = append(lines, `{"type":"user","sessionId":"`+id+`","cwd":"/invented/map","message":{"content":"Ordinary request."}}`, reply(r))
+		}
+		appHistoryWriteLines(t, path, lines...)
+	}
+	search := func(q string) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, raw := range appData(t, appCall(t, env, "sessions", "--search", fmt.Sprintf("%x", q)))["rows"].([]any) {
+			r := raw.(map[string]any)
+			out[r["id"].(string)] = r["match"].(map[string]any)
+		}
+		return out
+	}
+	got := search("Red Harbor")
+	phrase, words := got[appHistoryFixtureID(8, 0)], got[appHistoryFixtureID(8, 1)]
+	if len(got) != 2 || phrase["exact"] != true || phrase["excerpt"] != "Paint the red harbor." || words["exact"] != false {
+		t.Fatalf("got %v", got)
+	}
+	reader := appData(t, appCall(t, env, "conversation", "--provider", "claude", "--id", appHistoryFixtureID(8, 0), "--anchor", phrase["anchor"].(string)))
+	opened := ""
+	for _, raw := range reader["messages"].([]any) {
+		if m := raw.(map[string]any); m["anchor"] == true {
+			opened = m["text"].(string)
+		}
+	}
+	if opened != "Paint the red harbor." {
+		t.Fatalf("opened %q", opened)
+	}
+	if got := search(`"red harbor"`); len(got) != 1 {
+		t.Fatalf("quoted: %v", got)
+	}
+}
