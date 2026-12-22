@@ -627,7 +627,7 @@ func TestSuccessorFromExtraUsage(t *testing.T) {
 		cfg.Providers.Claude.ModelScope = ""
 		cfg.Selection.ExtraUsage = true
 		s := &Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}}
-		if _, _, blocked := s.headroom(state.Lease{Provider: "claude"}, "claude/source", "claude", now); blocked {
+		if _, _, blocked := s.ownHeadroom(state.Lease{Provider: "claude", AccountID: "claude/source"}, now); blocked {
 			t.Fatal("an account on spendable extra usage is not blocked")
 		}
 		got, err := s.successor(state.Lease{AccountID: "claude/source", Provider: "claude", Fallback: "claude"}, now)
@@ -679,5 +679,41 @@ func TestSuccessorUsesSelectedModelScope(t *testing.T) {
 		if !strings.Contains(cmd, "--model-scope "+tc.scope+" ") || !strings.Contains(cmd, "--model "+tc.scope) {
 			t.Fatalf("%s: wrong successor command %s", tc.model, cmd)
 		}
+	}
+}
+
+func TestLegacyAgyRunningAndSuccessorScopes(t *testing.T) {
+	now := time.Now()
+	st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Default()
+	cfg.Providers.Agy.ModelScope = "3p"
+	s := &Supervisor{Pool: &pool.Pool{Cfg: cfg, St: st}}
+	for _, name := range []string{"running", "next"} {
+		id := "agy/" + name
+		if err := st.AddAccount(state.Account{ID: id, Provider: "agy", Name: name, Enabled: true, Native: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ReplaceWindows(id, "test", []state.Window{
+			{Key: "weekly", Kind: state.KindWeekly, UsedPct: 10, ResetsAt: now.Add(time.Hour).Unix(), ObservedAt: now.Unix()},
+			{Key: "weekly:3p", Kind: state.KindWeekly, Scope: "3p", UsedPct: 100, ResetsAt: now.Add(time.Hour).Unix(), ObservedAt: now.Unix()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := state.Lease{Provider: "agy", AccountID: "agy/running", Args: `["--model","claude-opus-5-5-medium"]`, Fallback: "agy"}
+	if rem, _, blocked := s.ownHeadroom(l, now); rem != 0 || !blocked {
+		t.Fatalf("running model missed exhausted 3p quota: %v, blocked %v", rem, blocked)
+	}
+	got, err := s.successor(l, now)
+	if err != nil || got.ID != "agy/next" {
+		t.Fatalf("Gemini successor: %s, %v", got.ID, err)
+	}
+	cmd := strings.Join(s.successorArgs(l, got, "", "", false, ""), " ")
+	if !strings.Contains(cmd, "--model-scope none ") || !strings.Contains(cmd, "--model gemini-4-carbon-medium") {
+		t.Fatalf("wrong successor scope or model: %s", cmd)
 	}
 }

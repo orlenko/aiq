@@ -374,15 +374,18 @@ func (s *Supervisor) forget(leases []state.Lease) {
 	}
 }
 
+func (s *Supervisor) ownHeadroom(l state.Lease, now time.Time) (float64, string, bool) {
+	return s.headroom(l.AccountID, l.Provider, s.policy(l.Provider, splitArgs(l.Args), now))
+}
+
 // headroom returns the tightest binding window's remaining percentage and
 // the wall time of its reset ("" when unknown), plus whether the account is
 // blocked outright (exhausted, cooldown, disabled).
-func (s *Supervisor) headroom(l state.Lease, accountID, provider string, now time.Time) (remaining float64, until string, blocked bool) {
+func (s *Supervisor) headroom(accountID, provider string, pol selector.Policy) (remaining float64, until string, blocked bool) {
 	cands, err := s.Pool.Candidates(provider)
 	if err != nil {
 		return 100, "", false
 	}
-	pol := s.policy(l, provider, now)
 	for _, r := range selector.Rank(pol, cands) {
 		if r.ID == accountID && !r.Eligible {
 			blocked = true
@@ -394,7 +397,7 @@ func (s *Supervisor) headroom(l state.Lease, accountID, provider string, now tim
 			continue
 		}
 		var resets int64
-		remaining, resets = selector.Headroom(c.Windows, pol.ModelScope, now)
+		remaining, resets = selector.Headroom(c.Windows, pol.ModelScope, pol.Now)
 		if remaining < 100 && resets > 0 {
 			until = ", resets " + time.Unix(resets, 0).Local().Format("15:04")
 		}
@@ -427,7 +430,7 @@ func (s *Supervisor) staysAfterRefresh(l state.Lease, now time.Time) bool {
 		return false
 	}
 	s.Refresh(l.AccountID)
-	remaining, _, blocked := s.headroom(l, l.AccountID, l.Provider, now)
+	remaining, _, blocked := s.ownHeadroom(l, now)
 	if recovered(l, remaining, s.Pool.Cfg.Long.DrainPct, blocked) {
 		s.cancelDrain(l, remaining, now)
 		return true
@@ -473,7 +476,7 @@ func (s *Supervisor) evaluate(l state.Lease, now time.Time) {
 			s.dismissRateLimitPrompt(l, now)
 		}
 	}
-	remaining, until, blocked := s.headroom(l, l.AccountID, l.Provider, now)
+	remaining, until, blocked := s.ownHeadroom(l, now)
 	drainPct := s.Pool.Cfg.Long.DrainPct
 	grace := time.Duration(s.Pool.Cfg.Long.IdleGraceSeconds) * time.Second
 	if recovered(l, remaining, drainPct, blocked) {
@@ -538,7 +541,7 @@ func (s *Supervisor) rung(l state.Lease, now time.Time) int {
 	if err != nil {
 		return -1
 	}
-	for _, r := range selector.Rank(s.policy(l, provider, now), cands) {
+	for _, r := range selector.Rank(s.policy(provider, splitArgs(l.Args), now), cands) {
 		if r.ID == accountID && r.Eligible {
 			return r.Rung
 		}
@@ -548,9 +551,9 @@ func (s *Supervisor) rung(l state.Lease, now time.Time) int {
 
 // policy is the ranking a long session is judged by: interactive, with
 // the drain floor as "nearly spent".
-func (s *Supervisor) policy(l state.Lease, provider string, now time.Time) selector.Policy {
+func (s *Supervisor) policy(provider string, args []string, now time.Time) selector.Policy {
 	pol := s.Pool.Policy(provider, state.ModeInteractive, now)
-	if scope, ok := ModelScope(l.Provider, provider, splitArgs(l.Args)); ok {
+	if scope, ok := ModelScope(provider, args); ok {
 		pol.ModelScope = scope
 	}
 	pol.FloorPct = s.Pool.Cfg.Long.DrainPct
@@ -644,7 +647,7 @@ func (s *Supervisor) successor(l state.Lease, now time.Time) (state.Account, err
 	}
 	// Once the account is blocked, plan quota of any size, then the
 	// last-resort providers in their order.
-	if _, _, blocked := s.headroom(l, l.AccountID, l.Provider, now); blocked {
+	if _, _, blocked := s.ownHeadroom(l, now); blocked {
 		if acc, err := s.successorAbove(l, now, 0); err == nil {
 			return acc, nil
 		}
@@ -679,7 +682,7 @@ func (s *Supervisor) successorWhere(l state.Lease, now time.Time, ok func(r sele
 		if err != nil {
 			continue
 		}
-		pol := s.policy(l, provider, now)
+		pol := s.policy(provider, successorCLIArgs(l, provider), now)
 		pol.SkipID = l.AccountID
 		for _, r := range selector.Rank(pol, cands) {
 			if !r.Eligible {
@@ -689,7 +692,7 @@ func (s *Supervisor) successorWhere(l state.Lease, now time.Time, ok func(r sele
 			if err != nil {
 				continue
 			}
-			rem, _, _ := s.headroom(l, acc.ID, provider, now)
+			rem, _, _ := s.headroom(acc.ID, provider, pol)
 			if !ok(r, rem) {
 				continue
 			}
@@ -1104,21 +1107,25 @@ func (s *Supervisor) successorArgs(l state.Lease, acc state.Account, launcher, t
 	if title != "" {
 		args = append(args, "--session-name", title)
 	}
-	if scope, ok := ModelScope(l.Provider, acc.Provider, splitArgs(l.Args)); ok {
+	cli := successorCLIArgs(l, acc.Provider)
+	if scope, ok := ModelScope(acc.Provider, cli); ok {
 		if scope == "" {
 			scope = "none"
 		}
 		args = append(args, "--model-scope", scope)
 	}
 	args = append(args, "--nudge", nudge, "--")
-	if l.Args != "" {
-		if acc.Provider == l.Provider {
-			args = append(args, replayArgs(l.Provider, splitArgs(l.Args))...)
-		} else {
-			args = append(args, TranslateArgs(l.Provider, acc.Provider, splitArgs(l.Args))...)
-		}
+	return append(args, cli...)
+}
+
+// Use the same model for successor ranking and launch. Even on the same
+// provider a restart can change the model and its binding quota windows.
+func successorCLIArgs(l state.Lease, provider string) []string {
+	args := splitArgs(l.Args)
+	if provider == l.Provider {
+		return replayArgs(provider, args)
 	}
-	return args
+	return TranslateArgs(l.Provider, provider, args)
 }
 
 // readopt takes a session back under supervision after every attempt to hand
@@ -1314,7 +1321,7 @@ func TranslateArgs(from, to string, args []string) []string {
 	if from == to {
 		return args
 	}
-	bypass, model, effort := portableArgs(from, args)
+	bypass, model, effort, _ := portableArgs(from, args)
 	var out []string
 	if bypass {
 		if flag := BypassFlag[to]; flag != "" {
@@ -1340,29 +1347,33 @@ func TranslateArgs(from, to string, args []string) []string {
 // ModelScope resolves the quota window for a long session or its successor.
 // A known model with shared quota returns ("", true). Without a known
 // model the provider's configured scope still applies.
-func ModelScope(from, to string, args []string) (string, bool) {
-	n := ArgsTier(from, args)
-	if !tier.Has(to, n) {
+func ModelScope(provider string, args []string) (string, bool) {
+	_, n, _, name := portableArgs(provider, args)
+	if provider == "agy" && name != "" {
+		return agy.ScopeOf(name), true
+	}
+	if !tier.Has(provider, n) {
 		return "", false
 	}
-	// Only Fable reads as tier 0 on Claude. Opus reads as tier 1.
-	if from == "claude" && to == "claude" && n == 0 {
-		return "fable", true
+	if provider == "claude" {
+		return name, true
 	}
-	return tier.Scopes[to][n], true
+	if provider == "codex" && strings.HasSuffix(name, "-sol") {
+		return "sol", true
+	}
+	return tier.Scopes[provider][n], true
 }
 
 // ArgsTier is the aiq tier of the model a provider's arguments name, or -1.
 func ArgsTier(provider string, args []string) int {
-	_, model, _ := portableArgs(provider, args)
+	_, model, _, _ := portableArgs(provider, args)
 	return model
 }
 
 // portableArgs reads the permission bypass, the model's tier and the effort
-// level out of a provider's arguments.
-func portableArgs(from string, args []string) (bypass bool, model, effort int) {
+// level and native model name out of a provider's arguments.
+func portableArgs(from string, args []string) (bypass bool, model, effort int, name string) {
 	model = -1
-	name := ""
 	defer func() {
 		// Antigravity spells the level as the model name's suffix
 		// (gemini-4-neon-xhigh); an explicit --effort wins.
@@ -1407,7 +1418,7 @@ func portableArgs(from string, args []string) (bypass bool, model, effort int) {
 			}
 		}
 	}
-	return bypass, model, effort
+	return bypass, model, effort, name
 }
 
 // splitArgs decodes the JSON array a long lease records its args as.

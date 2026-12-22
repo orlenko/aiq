@@ -322,7 +322,7 @@ func cmdRun(provider string, args []string) error {
 	if f.modelScope == "" && f.modelTier == nil {
 		f.modelScope = os.Getenv("AIQ_MODEL_SCOPE")
 		if f.long && f.modelScope == "" {
-			if scope, ok := longrun.ModelScope(provider, provider, f.rest); ok {
+			if scope, ok := longrun.ModelScope(provider, f.rest); ok {
 				f.modelScope = scope
 				if scope == "" {
 					f.modelScope = "none"
