@@ -99,8 +99,8 @@ func (s *Supervisor) noSuccessor(l state.Lease, now time.Time) waiting {
 // not take l over. It reads recorded state only.
 func (s *Supervisor) nowhere(l state.Lease, now time.Time) nowhere {
 	floor := s.Pool.Cfg.Long.DrainPct
-	remaining, _, blocked := s.headroom(l.AccountID, l.Provider, now)
-	ownRung := s.rung(l.AccountID, l.Provider, now)
+	remaining, _, blocked := s.ownHeadroom(l, now)
+	ownRung := s.rung(l, now)
 	need := floor
 	if blocked {
 		need = 0
@@ -145,7 +145,7 @@ func (s *Supervisor) nowhere(l state.Lease, now time.Time) nowhere {
 			es = append(es, entry{order: i, text: provider + ": accounts unreadable"})
 			continue
 		}
-		pol := s.policy(provider, now)
+		pol := s.policy(provider, successorCLIArgs(l, provider), now)
 		ranked := map[string]selector.Ranked{}
 		for _, r := range selector.Rank(pol, cands) {
 			ranked[r.ID] = r
@@ -238,7 +238,7 @@ func (s *Supervisor) ownOut(l state.Lease, now time.Time) (phrase, word string, 
 	if err != nil {
 		return "unavailable", "unavailable", false, ""
 	}
-	pol := s.policy(l.Provider, now)
+	pol := s.policy(l.Provider, splitArgs(l.Args), now)
 	for _, c := range cands {
 		if c.ID == l.AccountID {
 			phrase, word, login = outPhrase(c, pol.ModelScope, now)
@@ -403,7 +403,7 @@ func (s *Supervisor) apply(l state.Lease, now time.Time) {
 		return
 	}
 	f := facts{wait: s.waits[cur.ID], found: true}
-	_, _, f.blocked = s.headroom(cur.AccountID, cur.Provider, now)
+	_, _, f.blocked = s.ownHeadroom(cur, now)
 	if (cur.Drain != state.DrainNone || f.blocked) && cur.Pane != "" {
 		switch f.wait.key {
 		case waitNoLauncher, waitRespawn:

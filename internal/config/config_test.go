@@ -134,15 +134,15 @@ func TestAutoProviders(t *testing.T) {
 	}
 }
 
-// selection.prefer defaults to Codex and sets the default takeover order;
+// selection.prefer defaults to Claude then Codex and sets the default takeover order;
 // an explicit long.fallback or an empty preference wins.
 func TestSelectionPrefer(t *testing.T) {
 	writeConfig(t, "version = 2\n")
 	c, err := Load()
-	if err != nil || strings.Join(c.Selection.Prefer, ",") != "codex" || strings.Join(c.Long.Fallback, ",") != "codex,claude,agy,copilot" {
+	if err != nil || strings.Join(c.Selection.Prefer, ",") != "claude,codex" || strings.Join(c.Long.Fallback, ",") != "claude,codex,agy,copilot" {
 		t.Fatalf("defaults: prefer %v, fallback %v, %v", c.Selection.Prefer, c.Long.Fallback, err)
 	}
-	if c.PreferRank("codex") != 0 || c.PreferRank("claude") != 1 || c.PreferRank("agy") != 1 {
+	if c.PreferRank("codex") != 1 || c.PreferRank("claude") != 0 || c.PreferRank("agy") != 2 {
 		t.Errorf("ranks: codex %d, claude %d, agy %d", c.PreferRank("codex"), c.PreferRank("claude"), c.PreferRank("agy"))
 	}
 	writeConfig(t, "version = 2\n[selection]\nprefer = []\n[long]\nfallback = [\"agy\", \"claude\"]\n")
@@ -153,8 +153,8 @@ func TestSelectionPrefer(t *testing.T) {
 	// is spelled (the decoder matches keys without regard to case), and
 	// follows the file's preference when it does not.
 	for _, tc := range []struct{ name, file, want string }{
-		{"neither key", "", "codex,claude,agy,copilot"},
-		{"long table without fallback", "[long]\ndrain_pct = 9.0\n", "codex,claude,agy,copilot"},
+		{"neither key", "", "claude,codex,agy,copilot"},
+		{"long table without fallback", "[long]\ndrain_pct = 9.0\n", "claude,codex,agy,copilot"},
 		{"prefer, fallback omitted", "[selection]\nprefer = [\"agy\", \"claude\"]\n", "agy,claude,codex,copilot"},
 		{"prefer after the long table", "[long]\ndrain_pct = 9.0\n[selection]\nprefer = [\"agy\"]\n", "agy,claude,codex,copilot"},
 		{"empty prefer, fallback omitted", "[selection]\nprefer = []\n", "claude,codex,agy,copilot"},
@@ -187,5 +187,27 @@ func TestSelectionPrefer(t *testing.T) {
 	writeConfig(t, "version = 2\n[selection]\nprefer = [\"gemini\"]\n")
 	if _, err := Load(); err == nil {
 		t.Error("an unknown provider in selection.prefer must be refused")
+	}
+}
+
+func TestWorkerModelTier(t *testing.T) {
+	for input, want := range map[string]int{"retry = false": 2, "model_tier = 0": 0, "model_tier = 3": 3} {
+		writeConfig(t, "[worker]\n"+input+"\n")
+		c, err := Load()
+		if err != nil || c.Worker.ModelTier != want {
+			t.Fatalf("%s: want tier %d, got %+v, %v", input, want, c, err)
+		}
+		if err := Save(c); err != nil {
+			t.Fatal(err)
+		}
+		if c, err = Load(); err != nil || c.Worker.ModelTier != want {
+			t.Fatalf("%s: tier lost on save", input)
+		}
+	}
+	for _, n := range []string{"-1", "4"} {
+		writeConfig(t, "[worker]\nmodel_tier = "+n+"\n")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "worker.model_tier") {
+			t.Errorf("worker.model_tier %s: %v", n, err)
+		}
 	}
 }

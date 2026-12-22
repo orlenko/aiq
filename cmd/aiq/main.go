@@ -52,7 +52,8 @@ Launch (what the PATH shims call):
   aiq run agy    [same flags] -- [agy args...]
   aiq run auto [--model-tier 0..3] [--effort 1..6] [--providers claude,codex] [-p <prompt>]
     auto chooses across every pool (or those in --providers, else auto.providers
-    in config.toml); tier defaults to 1, effort to the CLI default.
+    in config.toml). Interactive and long sessions use tier 1, workers use worker.model_tier (2).
+    Effort defaults for tiers 0 to 3 are xhigh, high, high and medium, subject to model support.
     -p runs a worker (Claude print / Codex exec / agy print); omit it for an interactive session.
     auto always enables YOLO: --dangerously-skip-permissions (Claude, agy) / Codex --yolo.
     exit 75: no eligible account (pool dry, at cap, wait expired); 78: nothing to route to;

@@ -179,6 +179,8 @@ type Selection struct {
 }
 
 type Worker struct {
+	// ModelTier applies only to auto -p when the caller omitted --model-tier.
+	ModelTier int `toml:"model_tier"`
 	// Retry reroutes a worker to the next account when the provider rejects
 	// it with a usage-limit message before doing any work.
 	Retry bool `toml:"retry"`
@@ -407,9 +409,9 @@ func Default() *Config {
 		WeeklyWeight:         5,
 		AutoResetCredits:     true,
 		LastResort:           []string{"copilot"},
-		Prefer:               []string{"codex"},
+		Prefer:               []string{"claude", "codex"},
 	}
-	c.Worker = Worker{Retry: true, RetryMaxSeconds: 60}
+	c.Worker = Worker{ModelTier: 2, Retry: true, RetryMaxSeconds: 60}
 	c.Poll = Poll{IntervalSeconds: 300, TimeoutSeconds: 60}
 	c.Display.Labels = map[string]string{}
 	c.Daemon.Listen = "127.0.0.1:7379"
@@ -477,6 +479,9 @@ func Load() (*Config, error) {
 		if !KnownProvider(name) {
 			return nil, fmt.Errorf("%s: selection.last_resort: unknown provider %q; choose from %s", paths.ConfigFile(), name, ProviderList(", "))
 		}
+	}
+	if c.Worker.ModelTier < 0 || c.Worker.ModelTier > 3 {
+		return nil, fmt.Errorf("worker.model_tier must be 0–3")
 	}
 	for _, name := range c.Selection.Prefer {
 		if !KnownProvider(name) {

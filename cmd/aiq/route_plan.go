@@ -67,7 +67,7 @@ func planNativeRoute(args []string) (nativeRoute, error) {
 			return nativeRoute{}, configErr("bad-flags", "route accepts --supported and --exclude")
 		}
 	}
-	flags, _, err := parseAutoFlags(nil)
+	flags, request, err := parseAutoFlags(nil)
 	if err != nil {
 		return nativeRoute{}, configErr("bad-flags", "%v", err)
 	}
@@ -76,6 +76,7 @@ func planNativeRoute(args []string) (nativeRoute, error) {
 		return nativeRoute{}, err
 	}
 	defer a.close()
+	request.applyDefaults(&flags, a.cfg.Worker)
 	if supported != nil {
 		for _, provider := range a.autoProviders(flags) {
 			if slices.Contains(supported, provider) {

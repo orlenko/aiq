@@ -20,7 +20,6 @@ func modelFlags(provider string, f runFlags) (runFlags, error) {
 	if !tier.Known(provider) {
 		return f, fmt.Errorf("no model tiers for provider %q", provider)
 	}
-	var prefix []string
 	model, level := "", ""
 	if f.modelTier != nil {
 		if f.modelScope != "" {
@@ -33,10 +32,7 @@ func modelFlags(provider string, f runFlags) (runFlags, error) {
 		// Explicitly override the user's default scoped cap for this model.
 		f.modelScope = tier.Scopes[provider][*f.modelTier]
 	}
-	if f.effort > 0 {
-		level = tier.Efforts[provider][f.effort-1]
-	}
-	prefix = append(prefix, longrun.ModelArgs(provider, model, level)...)
+	nativeEffort := false
 	// A second model/effort could make quota selection disagree with execution.
 	for i, arg := range f.rest {
 		if arg == "--" {
@@ -45,8 +41,8 @@ func modelFlags(provider string, f runFlags) (runFlags, error) {
 		if f.modelTier != nil && (arg == "--model" || arg == "-m" || strings.HasPrefix(arg, "--model=") || strings.HasPrefix(arg, "-m=")) {
 			return f, fmt.Errorf("use either --model-tier or a native model option")
 		}
-		if f.effort > 0 && (arg == "--effort" || strings.HasPrefix(arg, "--effort=")) {
-			return f, fmt.Errorf("use either numeric --effort or a native effort option")
+		if arg == "--effort" || strings.HasPrefix(arg, "--effort=") {
+			nativeEffort = true
 		}
 		if provider == "codex" {
 			var value string
@@ -59,11 +55,24 @@ func modelFlags(provider string, f runFlags) (runFlags, error) {
 				value = strings.TrimPrefix(arg[2:], "=")
 			}
 			key, _, _ := strings.Cut(value, "=")
-			if (f.modelTier != nil && strings.TrimSpace(key) == "model") || (f.effort > 0 && strings.TrimSpace(key) == "model_reasoning_effort") {
-				return f, fmt.Errorf("native config conflicts with --model-tier or --effort")
+			if f.modelTier != nil && strings.TrimSpace(key) == "model" {
+				return f, fmt.Errorf("native config conflicts with --model-tier")
+			}
+			if strings.TrimSpace(key) == "model_reasoning_effort" {
+				nativeEffort = true
 			}
 		}
 	}
+	if nativeEffort && f.effort > 0 {
+		return f, fmt.Errorf("use either numeric --effort or a native effort option")
+	}
+	if f.modelTier != nil && f.effort == 0 && !nativeEffort {
+		f.effort = tier.DefaultEffort[*f.modelTier]
+	}
+	if f.effort > 0 {
+		level = tier.Efforts[provider][f.effort-1]
+	}
+	prefix := longrun.ModelArgs(provider, model, level)
 	if provider == "codex" && len(f.rest) > 0 && (f.rest[0] == "exec" || f.rest[0] == "e") {
 		f.rest = append(append([]string{f.rest[0]}, prefix...), f.rest[1:]...)
 	} else {
@@ -128,14 +137,21 @@ func parseAutoFlags(args []string) (runFlags, autoRequest, error) {
 	if os.Getenv("AIQ_BYPASS") == "1" {
 		return f, r, fmt.Errorf("auto requires routing; unset AIQ_BYPASS or select a provider")
 	}
+	return f, r, nil
+}
+
+// Apply defaults once, before ranking, so retries use the same tier.
+func (r autoRequest) applyDefaults(f *runFlags, worker config.Worker) {
 	if f.modelTier == nil {
-		tier := 1
-		f.modelTier = &tier
+		n := tier.Default
+		if r.print {
+			n = worker.ModelTier
+		}
+		f.modelTier = &n
 	}
 	if f.effort == 0 {
-		f.effort = tier.DefaultEffort
+		f.effort = tier.DefaultEffort[*f.modelTier]
 	}
-	return f, r, nil
 }
 
 // args is the CLI command line auto composes: the worker verb when -p was
