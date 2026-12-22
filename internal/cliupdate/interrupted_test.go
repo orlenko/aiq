@@ -20,6 +20,7 @@ const fakeNPMScript = `#!/bin/sh
 [ "$1" = view ] && { echo 1.1.0; exit 0; }
 for spec; do :; done
 version=${spec##*@}
+[ -e "$NPM_STATE/offline" ] && { echo "npm error ENOTFOUND"; exit 1; }
 echo "$version" >> "$NPM_STATE/installs"
 scope="$4/lib/node_modules/@openai"
 if [ -d "$scope/codex" ]; then
@@ -181,6 +182,36 @@ func TestHalfInstalledPackageIsRepaired(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("another package's directory went too: %v", err)
+	}
+}
+
+// After a power cut the daemon can be up before the network is. The repair
+// fails then, is reported once, and is made when npm can be reached.
+func TestRepairWaitsForTheNetwork(t *testing.T) {
+	i, pid := interrupt(t)
+	syscall.Kill(pid, syscall.SIGKILL)
+	os.Remove(filepath.Join(i.state, "hold"))
+	offline := filepath.Join(i.state, "offline")
+	if err := os.WriteFile(offline, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u := i.updater()
+	for range 2 {
+		u.Tick(time.Now())
+		if len(i.events) != 1 || !strings.Contains(i.events[0], "ENOTFOUND") {
+			t.Fatalf("events: %q", i.events)
+		}
+		if Updating("codex", time.Now()) {
+			t.Fatal("launches wait although nothing is being installed")
+		}
+	}
+	os.Remove(offline)
+	u.Tick(time.Now())
+	if i.version() != "1.1.0" || len(i.events) != 2 {
+		t.Fatalf("codex is at %q once npm can be reached; events %q", i.version(), i.events)
+	}
+	if _, err := os.Stat(MarkerPath("codex")); !os.IsNotExist(err) {
+		t.Fatalf("the marker stays: %v", err)
 	}
 }
 

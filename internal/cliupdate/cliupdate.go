@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,13 +221,25 @@ func (u *Updater) Check(provider string) string {
 	if !Newer(latest, in.Version) {
 		return ""
 	}
-	return u.update(in, latest, "")
+	return u.update(pending{Install: in, To: latest}, "")
 }
 
-// pending is what a marker holds: the update of Install to To.
+// pending is what a marker holds: the update of Install to To. Failed is set
+// once neither version could be installed, which is reported one time.
 type pending struct {
 	Install
-	To string
+	To     string
+	Failed bool
+}
+
+func (p pending) write(f *os.File) error {
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return json.NewEncoder(f).Encode(p)
 }
 
 // recoverWait is how long one check waits for the npm of an updater that is
@@ -237,11 +250,17 @@ const recoverWait = time.Minute
 // whether provider is free for a check. The npm it left may still be at work
 // and holds the marker's lock while it is; a second one would break both.
 func (u *Updater) finishInterrupted(provider string) bool {
-	f, err := os.OpenFile(MarkerPath(provider), os.O_RDWR, 0)
+	marker := MarkerPath(provider)
+	f, err := os.OpenFile(marker, os.O_RDWR, 0)
 	if err != nil {
 		return true
 	}
 	defer f.Close()
+	done := func() bool {
+		f.Close() // Windows removes no open file
+		os.Remove(marker)
+		return true
+	}
 	for until := time.Now().Add(recoverWait); ; time.Sleep(250 * time.Millisecond) {
 		if err := filelock.TryExclusive(f); err == nil {
 			break
@@ -253,25 +272,26 @@ func (u *Updater) finishInterrupted(provider string) bool {
 	var p pending
 	if err := json.NewDecoder(f).Decode(&p); err != nil || p.Provider != provider || p.Package != Packages[provider] || !filepath.IsAbs(p.Prefix) || !filepath.IsAbs(p.Bin) {
 		u.Logf("update %s: an interrupted update left no usable record; if %s does not start, install it again with npm", provider, provider)
-		os.Remove(MarkerPath(provider))
-		return true
+		return done()
 	}
 	if v := installedVersion(p.pkgDir()); v != "" && u.starts(p.Install) == nil {
 		detail := fmt.Sprintf("%s %s -> %s was interrupted; %s is installed and starts", provider, p.Version, p.To, v)
 		u.Logf("update %s", detail)
 		u.Event(provider, detail)
-		os.Remove(MarkerPath(provider))
-		return true
+		return done()
 	}
 	u.Logf("update %s: %s -> %s was interrupted and left it unusable; installing it again", provider, p.Version, p.To)
 	f.Close() // update takes the marker again
-	u.update(p.Install, p.To, " after an interrupted update")
-	return true
+	u.update(p, " after an interrupted update")
+	_, err = os.Stat(marker)
+	return err != nil
 }
 
-// update installs version latest and puts in.Version back when it does not
-// start. why is added to what is recorded.
-func (u *Updater) update(in Install, latest, why string) string {
+// update installs p.To and puts p.Version back when it does not start. why is
+// added to what is recorded. The marker stays when that leaves no CLI that
+// starts, as without a network, and the next Tick tries again.
+func (u *Updater) update(p pending, why string) string {
+	in, latest := p.Install, p.To
 	marker := MarkerPath(in.Provider)
 	os.MkdirAll(filepath.Dir(marker), 0o700)
 	f, err := os.OpenFile(marker, os.O_CREATE|os.O_RDWR, 0o600)
@@ -281,25 +301,39 @@ func (u *Updater) update(in Install, latest, why string) string {
 	}
 	defer f.Close()
 	if err = filelock.TryExclusive(f); err == nil {
-		if err = f.Truncate(0); err == nil {
-			err = json.NewEncoder(f).Encode(pending{in, latest})
-		}
+		err = p.write(f)
 	}
 	if err != nil {
 		u.Logf("update %s: %v", in.Provider, err)
 		return ""
 	}
-	defer os.Remove(marker)
 	u.lock = f
-	defer func() { u.lock = nil }()
+	broken := false
+	defer func() {
+		u.lock = nil
+		if broken {
+			p.Failed = true
+			p.write(f)
+			old := time.Now().Add(-markerStale)
+			os.Chtimes(marker, old, old) // no launch waits for it meanwhile
+			return
+		}
+		f.Close() // Windows removes no open file
+		os.Remove(marker)
+	}()
 
 	if err := u.install(in, latest); err != nil {
 		detail := fmt.Sprintf("%s %s -> %s failed%s (%v); putting %s back", in.Provider, in.Version, latest, why, err, in.Version)
 		if rerr := u.install(in, in.Version); rerr != nil {
-			detail += fmt.Sprintf(", and that failed too (%v): fix it by hand", rerr)
+			detail += fmt.Sprintf(", and that failed too (%v)", rerr)
+			if broken = u.starts(in) != nil; broken {
+				detail += "; aiq tries again at its next check"
+			}
 		}
 		u.Logf("update %s", detail)
-		u.Event(in.Provider, detail)
+		if !p.Failed {
+			u.Event(in.Provider, detail)
+		}
 		return detail
 	}
 	detail := fmt.Sprintf("%s %s -> %s%s", in.Provider, in.Version, latest, why)
@@ -308,7 +342,6 @@ func (u *Updater) update(in Install, latest, why string) string {
 	return detail
 }
 
-// install puts version in place and checks that it starts.
 // clearSetAside removes the copy of the package that a killed npm left. npm
 // renames the old package to .<name>-<hash> beside it before it installs, and
 // npm 10.9 and 11.4, for two, fail when that directory exists.
@@ -323,6 +356,7 @@ func (in Install) clearSetAside() {
 	}
 }
 
+// install puts version in place and checks that it starts.
 func (u *Updater) install(in Install, version string) error {
 	in.clearSetAside()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
