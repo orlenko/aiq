@@ -19,6 +19,7 @@ package cliupdate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -187,7 +188,7 @@ func (u *Updater) Tick(now time.Time) {
 		u.last = map[string]time.Time{}
 	}
 	for _, provider := range []string{"claude", "codex"} {
-		if !u.finishInterrupted(provider) {
+		if !u.finishInterrupted(provider, now) {
 			continue
 		}
 		if t, ok := u.last[provider]; ok && now.Sub(t) < u.Interval {
@@ -225,7 +226,7 @@ func (u *Updater) Check(provider string) string {
 }
 
 // pending is what a marker holds: the update of Install to To. Failed is set
-// once neither version could be installed, which is reported one time.
+// once neither version could be installed, which is recorded one time.
 type pending struct {
 	Install
 	To     string
@@ -249,7 +250,7 @@ const recoverWait = time.Minute
 // finishInterrupted finishes an update whose updater went away, and says
 // whether provider is free for a check. The npm it left may still be at work
 // and holds the marker's lock while it is; a second one would break both.
-func (u *Updater) finishInterrupted(provider string) bool {
+func (u *Updater) finishInterrupted(provider string, now time.Time) bool {
 	marker := MarkerPath(provider)
 	f, err := os.OpenFile(marker, os.O_RDWR, 0)
 	if err != nil {
@@ -274,6 +275,10 @@ func (u *Updater) finishInterrupted(provider string) bool {
 		u.Logf("update %s: an interrupted update left no usable record; if %s does not start, install it again with npm", provider, provider)
 		return done()
 	}
+	if _, err := os.Stat(p.Prefix); os.IsNotExist(err) {
+		u.Logf("update %s: %s, where an update was interrupted, is gone", provider, p.Prefix)
+		return done()
+	}
 	if v := installedVersion(p.pkgDir()); v != "" && u.starts(p.Install) == nil {
 		detail := fmt.Sprintf("%s %s -> %s was interrupted; %s is installed and starts", provider, p.Version, p.To, v)
 		u.Logf("update %s", detail)
@@ -281,15 +286,15 @@ func (u *Updater) finishInterrupted(provider string) bool {
 		return done()
 	}
 	u.Logf("update %s: %s -> %s was interrupted and left it unusable; installing it again", provider, p.Version, p.To)
-	f.Close() // update takes the marker again
+	f.Close()              // update takes the marker again
+	u.last[provider] = now // the repair stands in for this interval's check
 	u.update(p, " after an interrupted update")
-	_, err = os.Stat(marker)
-	return err != nil
+	return false
 }
 
 // update installs p.To and puts p.Version back when it does not start. why is
-// added to what is recorded. The marker stays when that leaves no CLI that
-// starts, as without a network, and the next Tick tries again.
+// added to what is recorded. The marker stays when npm fails and leaves no CLI
+// that starts, as without a network, and the next Tick tries again.
 func (u *Updater) update(p pending, why string) string {
 	in, latest := p.Install, p.To
 	marker := MarkerPath(in.Provider)
@@ -326,12 +331,17 @@ func (u *Updater) update(p pending, why string) string {
 		detail := fmt.Sprintf("%s %s -> %s failed%s (%v); putting %s back", in.Provider, in.Version, latest, why, err, in.Version)
 		if rerr := u.install(in, in.Version); rerr != nil {
 			detail += fmt.Sprintf(", and that failed too (%v)", rerr)
-			if broken = u.starts(in) != nil; broken {
-				detail += "; aiq tries again at its next check"
+			if u.starts(in) != nil {
+				broken = errors.Is(rerr, errNPM)
+				if broken {
+					detail += "; aiq tries again after its next poll"
+				} else {
+					detail += ": fix it by hand"
+				}
 			}
 		}
 		u.Logf("update %s", detail)
-		if !p.Failed {
+		if !p.Failed || !broken {
 			u.Event(in.Provider, detail)
 		}
 		return detail
@@ -356,6 +366,9 @@ func (in Install) clearSetAside() {
 	}
 }
 
+// errNPM is an install that npm itself failed, so another try may work.
+var errNPM = errors.New("npm install")
+
 // install puts version in place and checks that it starts.
 func (u *Updater) install(in Install, version string) error {
 	in.clearSetAside()
@@ -365,7 +378,7 @@ func (u *Updater) install(in Install, version string) error {
 	// another node's (a symlinked npm, an npmrc), and the update must land
 	// in the package the launches run.
 	if out, err := u.run(ctx, in.env(), in.npm(), "install", "-g", "--prefix", in.Prefix, in.Package+"@"+version); err != nil {
-		return fmt.Errorf("npm install: %v: %s", err, lastLine(out))
+		return fmt.Errorf("%w: %v: %s", errNPM, err, lastLine(out))
 	}
 	if got := installedVersion(in.pkgDir()); got != version {
 		return fmt.Errorf("npm left %q installed", got)

@@ -30,7 +30,8 @@ fi
 echo $$ > "$NPM_STATE/pid.tmp"; mv "$NPM_STATE/pid.tmp" "$NPM_STATE/pid"
 while [ -e "$NPM_STATE/hold" ]; do sleep 0.05; done
 mkdir -p "$scope/codex/bin"
-printf '#!/bin/sh\nexit 0\n' > "$scope/codex/bin/codex.js"
+code=0; [ -e "$NPM_STATE/broken-$version" ] && code=1
+printf '#!/bin/sh\nexit %s\n' "$code" > "$scope/codex/bin/codex.js"
 chmod +x "$scope/codex/bin/codex.js"
 printf '{"version":"%s"}' "$version" > "$scope/codex/package.json"
 rm -rf "$scope/.codex-AbCd1234"
@@ -210,6 +211,65 @@ func TestRepairWaitsForTheNetwork(t *testing.T) {
 	if i.version() != "1.1.0" || len(i.events) != 2 {
 		t.Fatalf("codex is at %q once npm can be reached; events %q", i.version(), i.events)
 	}
+	if _, err := os.Stat(MarkerPath("codex")); !os.IsNotExist(err) {
+		t.Fatalf("the marker stays: %v", err)
+	}
+}
+
+// A version that installs and does not start is not fetched again and again.
+func TestRepairStopsWhenNothingStarts(t *testing.T) {
+	i, pid := interrupt(t)
+	syscall.Kill(pid, syscall.SIGKILL)
+	os.Remove(filepath.Join(i.state, "hold"))
+	for _, v := range []string{"1.0.0", "1.1.0"} {
+		if err := os.WriteFile(filepath.Join(i.state, "broken-"+v), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := i.updater()
+	u.Interval = time.Hour
+	for range 3 {
+		u.Tick(time.Now())
+	}
+	if got := i.installs(t); got != "1.1.0 1.1.0 1.0.0" {
+		t.Fatalf("installs: %s", got)
+	}
+}
+
+// failOffline makes the first repair fail for want of a network.
+func failOffline(t *testing.T) (*interrupted, *Updater) {
+	t.Helper()
+	i, pid := interrupt(t)
+	syscall.Kill(pid, syscall.SIGKILL)
+	os.Remove(filepath.Join(i.state, "hold"))
+	offline := filepath.Join(i.state, "offline")
+	if err := os.WriteFile(offline, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u := i.updater()
+	u.Interval = time.Hour
+	u.Tick(time.Now())
+	os.Remove(offline)
+	return i, u
+}
+
+// The version put back by a retry is recorded, after the failure was.
+func TestRetryRecordsTheVersionPutBack(t *testing.T) {
+	i, u := failOffline(t)
+	if err := os.WriteFile(filepath.Join(i.state, "broken-1.1.0"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u.Tick(time.Now())
+	if i.version() != "1.0.0" || len(i.events) != 2 || strings.Contains(i.events[1], "tries again") {
+		t.Fatalf("codex is at %q; events %q", i.version(), i.events)
+	}
+}
+
+// A node that was removed with its CLI leaves nothing to repair.
+func TestRepairForgetsARemovedPrefix(t *testing.T) {
+	i, u := failOffline(t)
+	os.RemoveAll(filepath.Dir(filepath.Dir(i.bin)))
+	u.Tick(time.Now())
 	if _, err := os.Stat(MarkerPath("codex")); !os.IsNotExist(err) {
 		t.Fatalf("the marker stays: %v", err)
 	}
