@@ -178,6 +178,29 @@ export function groups(rows,query="",section="pending") {
   }
   return [...result.values()].map(g=>({...g,rows:g.rows.sort((a,b)=>a.raised_at_ms-b.raised_at_ms||Number(a.id)-Number(b.id))})).sort((a,b)=>b.updated-a.updated||a.key.localeCompare(b.key));
 }
+// batchScope is what one bulk dismissal may write: the open asks shown for one
+// session, out of total loaded open asks when a filter hides some. It is null for a
+// group that fell back to its workspace, since that can mix several sessions.
+export function batchScope(group,rows) {
+  const {host,provider,conversation_id}=group.rows[0];
+  const same=r=>r.host===host&&r.provider===provider&&r.conversation_id===conversation_id;
+  if(!host||!conversation_id||!group.rows.every(same))return null;
+  return {rows:group.rows.filter(r=>r.state==="open"),total:rows.filter(r=>same(r)&&r.state==="open").length};
+}
+const askCount=n=>`${n} ask${n===1?"":"s"}`;
+// batchSummary reports every ask of a finished batch once. unconfirmed is the ask whose
+// write had no clear result; pending tells whether the refresh still shows it unwritten.
+// settled is one the refresh showed as written, which counts as confirmed.
+export function batchSummary({action,count,confirmed,skipped=0,left=0,stopped=false,unconfirmed=null,pending=false,settled=null,error=null}) {
+  const verb=action==="dismiss"?"dismissed":"restored";
+  const parts=[confirmed===count?`${askCount(count)} ${verb}.`:`${confirmed} of ${askCount(count)} ${verb}.`];
+  if(skipped)parts.push(`${askCount(skipped)} changed and ${skipped===1?"was":"were"} skipped.`);
+  if(unconfirmed)parts.push(pending?`Ask ${unconfirmed} could not be confirmed and still shows its earlier state.`:`The outcome of ask ${unconfirmed} is uncertain. Review it before trying again.`);
+  if(settled)parts.push(`The reply for ask ${settled} was lost, and the refresh confirmed it.`);
+  if(error)parts.push(errorText(error));
+  if(left)parts.push(`${stopped?"Stopped. ":""}${askCount(left)} not attempted.`);
+  return parts.join(" ");
+}
 export class Selection {
   constructor(){this.group=null;this.ask=null;this.peek=null;this.generation=0;}
   choose(row){const key=row?rowKey(row):null;if(key===this.ask)return;this.group=row?sessionKey(row):null;this.ask=key;this.peek=null;this.generation++;}

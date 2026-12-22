@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel, InputState, Popover, ScrollHandle, VirtualListScrollHandle, v_virtual_list, Scrollbar, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { exec, hc, machines, panes, focused, run, checking, nextCommand } from "herdr";
 import { Bridge, matchesTarget, utf8Bytes } from "./protocol.js";
-import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, matchRank, sortSessions, sessionDivider, sameWindow, clockTime } from "./state.js";
+import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, matchRank, sortSessions, sessionDivider, sameWindow, clockTime, batchScope, batchSummary } from "./state.js";
 import { appearances, createUI, loadAppearance, saveAppearance, makeProse } from "./ui.js";
 
 // Each card has four 20px lines, three 4px gaps, 24px of padding and a border.
@@ -17,11 +17,11 @@ export default class AIQ extends View {
     this.prose = makeProse(this.ui.colors);
     this.bridge=new Bridge(exec);this.sources=new Map();this.selection=new Selection();
     this.tab="asks";this.machine="all";this.section="pending";this.query="";this.marks=false;this.hasAsks=false;this.liveOnly=false;this.workers=false;this.splitChains=false;this.tablePage=0;this.follow=false;
-    this.detail=null;this.context=null;this.conversation=null;this.busy=false;this.notice="";this.undo=[];this.sort="updated_ms";this.desc=true;this.size={width:1200,height:800};
+    this.detail=null;this.context=null;this.conversation=null;this.busy=false;this.notice="";this.undo=[];this.confirm=null;this.batch=null;this.sort="updated_ms";this.desc=true;this.size={width:1200,height:800};
     this.scroll=ScrollHandle.new();this.contextScroll=ScrollHandle.new();this.handle=cx.focus_handle();
     this.gridScroll=VirtualListScrollHandle.new();this.groupsScroll=VirtualListScrollHandle.new();this.gridFocus=cx.focus_handle();this.gridHeight=400;this.gridWidth=800;this.groupsHeight=400;this.groupsWidth=320;this.tableSelected=null;
     this.filter=InputState.new({placeholder:"Filter sessions, projects or asks"});
-    this.filter.on("change",(_e,cx)=>{this.query=this.filter.value();this.tablePage=0;this.reconcile(cx);cx.notify();});
+    this.filter.on("change",(_e,cx)=>{this.query=this.filter.value();this.tablePage=0;this.confirm=null;this.reconcile(cx);cx.notify();});
     this.sessionFilter=InputState.new({placeholder:"Filter rows · Enter searches messages"});
     this.sessionFilter.on("change",(_e,cx)=>{this.scan=null;this.tableSelected=null;this.notice="";cx.notify();});
     this.sessionFilter.on("submit",(_e,cx)=>this.searchSessions(cx));
@@ -55,12 +55,15 @@ export default class AIQ extends View {
   current(){return this.askRows().find(r=>rowKey(r)===this.selection.ask)??null;}
   reconcile(cx) {
     const before=this.selection.ask,beforeGroup=this.selection.group,list=this.groupList(),row=this.selection.reconcile(list);
-    if(beforeGroup!==this.selection.group){const index=list.findIndex(g=>g.key===this.selection.group);if(index>=0)this.groupsScroll.scroll_to_item(index,"center");}
+    if(beforeGroup!==this.selection.group){this.leaveBatch();const index=list.findIndex(g=>g.key===this.selection.group);if(index>=0)this.groupsScroll.scroll_to_item(index,"center");}
     const changed=!!row && this.detail?.revision && this.detail.revision!==row.revision;
     if(changed){this.selection.generation++;this.selection.peek=null;}
     if(before!==this.selection.ask || changed){this.detail=null;this.context=null;this.match=null;this.search.set_value("");this.prose.clear();if(row)this.loadDetail(row,cx);}
   }
-  setTab(tab,cx){this.scan=null;this.tab=tab;this.conversation=null;this.selection.peek=null;this.context=null;this.notice="";this.prose.clear();this.refresh(cx);cx.notify();}
+  // Leaving a session drops its unanswered confirmation and stops its running
+  // dismissal after the current ask. An Undo batch is not tied to the selection.
+  leaveBatch(){this.confirm=null;if(this.batch?.group)this.batch.stop=true;}
+  setTab(tab,cx){this.leaveBatch();this.scan=null;this.tab=tab;this.conversation=null;this.selection.peek=null;this.context=null;this.notice="";this.prose.clear();this.refresh(cx);cx.notify();}
   refresh(cx) {
     if(checking())return;
     if(this.tab==="sessions"&&this.scan){this.searchSessions(cx);return;}
@@ -128,6 +131,7 @@ export default class AIQ extends View {
     }
     cx.notify();
   }
+  loseSource(s) { for(const key of ["asks","sessions","quotas"])s[key]={value:null,loading:false,error:"source_changed",token:null}; }
   load(s,kind,cx,options={},append=false) {
     const old=this.cache(s,kind);if(old.loading || checking())return;
     const token={};s[kind]={...old,loading:true,error:null,token};cx.notify();
@@ -142,7 +146,7 @@ export default class AIQ extends View {
         // Source identity changed: old rows cannot authorize writes on a new DB.
         if(e.code==="superseded")s[kind]={value:old.value,loading:false,error:old.error??null};
         else if(e.code==="source_changed") {
-          for(const key of ["asks","sessions","quotas"])s[key]={value:null,loading:false,error:"source_changed",token:null};
+          this.loseSource(s);
           this.notice=errorText("source_changed");
         } else s[kind]={value:old.value,loading:false,error:e.code??"unavailable"};
       }
@@ -150,6 +154,7 @@ export default class AIQ extends View {
     });
   }
   choose(row,cx) {
+    this.confirm=null;if(sessionKey(row)!==this.selection.group)this.leaveBatch();
     this.selection.choose(row);this.detail=null;this.context=null;this.match=null;this.notice="";this.search.set_value("");
     this.prose.clear();
     this.loadDetail(row,cx);cx.notify();
@@ -186,46 +191,67 @@ export default class AIQ extends View {
     else this.notice="No match in this loaded window. Load earlier or later messages to search more.";
     cx.notify();
   }
-  async reloadAsks(machine) {
-    const s=this.sources.get(machineKey(machine)),e=await this.bridge.read(machine,"asks");
-    s.asks={value:e,loading:false,error:null};return e;
+  // askBatch freezes the rows, revisions and wording a bulk dismissal asks about, so asks
+  // that arrive or change while the question is open are never added to it.
+  askBatch(rows,cx,kind,notes) {
+    if(this.busy || checking())return;
+    this.notice="";this.confirm={group:sessionKey(rows[0]),rows:rows.map(r=>({...r})),kind,notes};cx.notify();
   }
-  dismiss(rows,cx,action="dismiss") {
+  confirmBatch(confirm,cx) {
+    if(this.confirm!==confirm || this.selection.group!==confirm.group)return;
+    this.dismiss(confirm.rows,cx,"dismiss",confirm.group);
+  }
+  // dismiss writes each ask at most once, all on one machine. A changed ask is skipped.
+  // Any other failure may have happened after the write, so the batch stops there and
+  // one read of the same source settles what it can.
+  dismiss(rows,cx,action="dismiss",group=null) {
+    this.confirm=null;
     if(this.busy || checking() || !rows.length)return;
-    this.busy=true;this.notice="";const snapshot=rows.map(r=>({...r}));
-    for(const machine of new Set(snapshot.map(r=>r.machine))){const s=this.sources.get(machineKey(machine));if(s?.asks)s.asks={...s.asks,token:null,loading:false};}
+    const snapshot=rows.map(r=>({...r})),{machine,host}=snapshot[0],s=this.sources.get(machineKey(machine));
+    const wanted=action==="dismiss"?"dismissed":"open",batch=this.batch={action,group,count:snapshot.length,done:0,stop:false};
+    this.busy=true;this.notice="";
+    // A list read from before the writes must not bring the old rows back.
+    if(s?.asks)s.asks={...s.asks,token:null,loading:false};
+    cx.notify();
     cx.spawn(async cx=>{
-      const undo=[];let stopped=false;
+      const confirmed=[];let skipped=0,unconfirmed=null,pending=false,settled=null,error=null;
       for(const row of snapshot) {
+        if(batch.stop)break;
         try {
-          const e=await this.bridge.action(row.machine,row,action);
-          if(e.data.id!==row.id)throw {code:"unknown_outcome"};
-          undo.push({...row,revision:e.data.revision,state:e.data.state});
+          const {data}=await this.bridge.action(machine,row,action);
+          if(data.id!==row.id || data.state!==wanted)throw {code:"unknown_outcome"};
+          confirmed.push({...row,revision:data.revision,state:data.state});
         }catch(e){
-          stopped=true;
-          if(e.code==="conflict" || e.code==="source_changed")this.notice=errorText(e.code);
-          else {
-            // Resolve once against the same source, without repeating the write.
-            try {
-              const fresh=await this.reloadAsks(row.machine);
-              if(fresh.host.id!==row.host)throw {code:"source_changed"};
-              const now=fresh.data.rows.find(r=>r.id===row.id);
-              if(now?.state===(action==="dismiss"?"dismissed":"open")) {undo.push({...row,revision:now.revision,state:now.state});this.notice="Action confirmed by refresh. The remaining batch was stopped.";}
-              else this.notice=now?.revision===row.revision?"The action was not applied. The remaining batch was stopped.":errorText("unknown_outcome");
-            }catch{this.notice=errorText("unknown_outcome");}
-          }
-          break;
+          if(e.code==="source_changed"){error=e.code;break;}
+          if(e.code==="conflict")skipped++;
+          else{batch.done++;unconfirmed=row;break;}
+        }
+        batch.done++;cx.notify();
+      }
+      const rest=snapshot.slice(batch.done);
+      try {
+        const e=await this.bridge.read(machine,"asks",{host});
+        if(s)s.asks={value:e,loading:false,error:null};
+        const now=unconfirmed&&e.data.rows.find(r=>r.id===unconfirmed.id);
+        if(now?.state===wanted){confirmed.push({...unconfirmed,revision:now.revision,state:now.state});settled=unconfirmed.id;unconfirmed=null;}
+        else pending=now?.revision===unconfirmed?.revision;
+      }catch(e){
+        if(e.code==="source_changed"){error=e.code;if(s)this.loseSource(s);}
+        else if(s?.asks) {
+          // The last known list stays on screen, with the confirmed writes applied.
+          const written=new Map(confirmed.map(r=>[r.id,r])),value=s.asks.value;
+          s.asks={value:value&&{...value,data:{...value.data,rows:value.data.rows.map(r=>written.has(r.id)?{...r,revision:written.get(r.id).revision,state:wanted}:r)}},loading:false,error:e.code??"unavailable"};
         }
       }
-      if(action==="dismiss")this.undo=undo;
-      else this.undo=[];
-      for(const machine of new Set(snapshot.map(r=>r.machine))){try{await this.reloadAsks(machine);}catch(e){const s=this.sources.get(machineKey(machine));s.asks={...s.asks,error:e.code??"unavailable",loading:false};}}
-      if(!stopped)this.notice=action==="dismiss"?`${undo.length} ask${undo.length===1?"":"s"} dismissed.`:"Dismissal restored.";
-      this.busy=false;this.reconcile(cx);cx.notify();
+      // Asks an Undo never reached can still be undone. An uncertain one is not offered again.
+      this.undo=action==="dismiss"?confirmed:rest;
+      this.notice=batchSummary({action,count:snapshot.length,confirmed:confirmed.length,skipped,left:rest.length,stopped:batch.stop,unconfirmed:unconfirmed?.id,pending,settled,error});
+      this.busy=false;this.batch=null;this.reconcile(cx);cx.notify();
     });
   }
   openConversation(row,cx,options={}) {
     if(checking())return;
+    this.leaveBatch();
     const token={};this.conversation={loading:true,token,row};this.match=null;cx.notify();
     cx.spawn(async cx=>{try{
       const e=await this.bridge.read(row.machine,"conversation",{provider:row.provider,id:row.id,host:row.host,...(row.readChain?{chain:true}:{}),...options},()=>this.conversation?.token===token);
@@ -288,7 +314,7 @@ export default class AIQ extends View {
     }catch(e){this.notice=e.terminalReason?terminalText(e.terminalReason):errorText(e.code??"unavailable");}this.busy=false;cx.notify();});
   }
   showSessionAsks(row,cx){
-    this.scan=null;this.tab="asks";this.conversation=null;this.section="pending";this.machine=machineKey(row.machine);this.query=row.id?"":row.workspace||row.cwd||"";this.filter.set_value(this.query);
+    this.leaveBatch();this.scan=null;this.tab="asks";this.conversation=null;this.section="pending";this.machine=machineKey(row.machine);this.query=row.id?"":row.workspace||row.cwd||"";this.filter.set_value(this.query);
     const match=this.askRows().find(a=>a.host===row.host&&a.state==="open"&&a.provider===row.provider&&(row.id?a.conversation_id===row.id:a.workspace===(row.workspace||row.cwd)));
     if(match)this.choose(match,cx);else this.reconcile(cx);this.refresh(cx);cx.notify();
   }
@@ -348,23 +374,59 @@ export default class AIQ extends View {
       .on_size_change((size,cx)=>{if(size.width!==this.size.width||size.height!==this.size.height){this.size=size;cx.notify();}})
       .on_key_down((e,cx)=>{
         if(e.keystroke==="cmd-shift-m"){this.marks=!this.marks;cx.stop_propagation();cx.notify();}
-        if(e.key==="escape" && this.selection.peek){this.selection.peek=null;this.context=null;cx.stop_propagation();cx.notify();}
+        if(e.key==="escape" && this.confirm){this.confirm=null;cx.stop_propagation();cx.notify();}
+        else if(e.key==="escape" && this.selection.peek){this.selection.peek=null;this.context=null;cx.stop_propagation();cx.notify();}
       }).children([
         this.toolbar(cx),
         h_flex().px(24).py(8).gap(8).items_center().children([
-          this.ui.label("Machines",true),...["all",...this.sources.keys()].map(key=>this.ui.button("machine-"+key,key==="all"?"All":key||"Here",(_e,cx)=>{this.scan=null;this.machine=key;this.tablePage=0;this.reconcile(cx);this.refresh(cx);cx.notify();},this.machine===key))
+          this.ui.label("Machines",true),...["all",...this.sources.keys()].map(key=>this.ui.button("machine-"+key,key==="all"?"All":key||"Here",(_e,cx)=>{this.leaveBatch();this.scan=null;this.machine=key;this.tablePage=0;this.reconcile(cx);this.refresh(cx);cx.notify();},this.machine===key))
         ]),
         h_flex().px(24).py(4).gap(18).flex_wrap().children(this.sourceList().map(s=>this.status(s,this.tab))),
-        this.notice||this.undo.length?h_flex().px(24).py(8).gap(12).items_center().children([this.ui.label(this.notice||`${this.undo.length} dismissal${this.undo.length===1?"":"s"} can be undone.`),...(this.undo.length?[this.ui.button("undo","Undo",(_e,cx)=>this.dismiss(this.undo,cx,"restore"),false,this.busy)]:[])]):null,
+        this.batch?.count>1?this.batchProgress():this.notice||this.undo.length?h_flex().px(24).py(8).gap(12).items_center().children([this.ui.label(this.notice||`${this.undo.length} dismissal${this.undo.length===1?"":"s"} can be undone.`),...(this.undo.length?[this.ui.button("undo",this.undo.length>1?`Undo ${this.undo.length}`:"Undo",(_e,cx)=>this.dismiss(this.undo,cx,"restore"),false,this.busy)]:[])]):null,
         this.conversation?this.conversationView(cx):this.tab==="asks"?this.asksView(cx):this.tab==="sessions"?this.sessionsView(cx):this.quotasView()
       ].filter(Boolean));
+  }
+  batchProgress() {
+    const {action,count,done,stop}=this.batch,verb=action==="dismiss"?"Dismissing":"Restoring";
+    return h_flex().px(24).py(8).gap(12).items_center().children([
+      this.ui.label(stop?`Stopping after the current ask · ${done} of ${count} done`:`${verb} ${Math.min(done+1,count)} of ${count}`),
+      this.ui.button("stop-batch","Stop",(_e,cx)=>{if(this.batch)this.batch.stop=true;cx.notify();},false,stop)
+    ]);
+  }
+  // batchControls offers to dismiss everything shown for the session, and says so when a
+  // filter or an incomplete list makes that less than the session's open asks.
+  batchControls(group) {
+    if(this.section!=="pending" || group.rows.length<2)return [];
+    const scope=batchScope(group,this.askRows());
+    if(!scope)return [h_flex().gap(8).items_center().children([
+      this.ui.button("batch","Dismiss all…",()=>{},false,true),
+      this.ui.label("aiq cannot tell which session these belong to. Dismiss them one at a time.",true)
+    ])];
+    const {rows,total}=scope,n=rows.length,{machine}=rows[0],where=machine?`on ${machine}`:"on this machine";
+    const partial=this.sources.get(machineKey(machine))?.asks?.value?.partial;
+    const kind=n<total?"matching":partial?"loaded":"pending";
+    const notes=[n<total?`Only asks matching the filter, of ${total} ${partial?"loaded":"pending"} in this session.`:"",
+      partial?"The list is incomplete. Asks that are not loaded stay pending.":""].filter(Boolean);
+    if(this.confirm?.group!==group.key)return [h_flex().gap(8).children([
+      this.ui.button("batch",kind==="pending"?`Dismiss all ${n}…`:`Dismiss ${n} ${kind} asks…`,(_e,cx)=>this.askBatch(rows,cx,kind,notes),false,this.busy)
+    ])];
+    const confirm=this.confirm,count=confirm.rows.length,t=this.ui.colors();
+    return [v_flex().p(12).gap(8).rounded(6).border(1).border_color(t.accent).bg(t.raised).children([
+      this.ui.label(`Dismiss ${count} ${confirm.kind} asks for ${group.name||group.workspace.split("/").filter(Boolean).pop()||"this session"} ${where}?`).font_semibold(),
+      this.ui.label(`${group.provider} · ${rows[0].conversation_id}`,true),
+      ...confirm.notes.map(text=>this.ui.label(text,true)),
+      h_flex().gap(8).children([
+        this.ui.button("cancel-batch","Cancel",(_e,cx)=>{this.confirm=null;cx.notify();}),
+        this.ui.button("confirm-batch",`Dismiss ${count}`,(_e,cx)=>this.confirmBatch(confirm,cx),true,this.busy)
+      ])
+    ])];
   }
   asksView(cx) {
     const list=this.groupList(),row=this.current(),group=list.find(g=>g.key===this.selection.group),t=this.ui.colors();
     const sidebar = v_flex().size_full().min_w(0).min_h(0).bg(t.chrome).children([
         v_flex().p(16).gap(10).children([
           this.ui.input(this.filter).rounded(5),
-          h_flex().gap(8).flex_wrap().children([this.ui.button("pending","Pending",(_e,cx)=>{this.section="pending";this.reconcile(cx);cx.notify();},this.section==="pending"),this.ui.button("done","Done / dismissed",(_e,cx)=>{this.section="done";this.reconcile(cx);cx.notify();},this.section==="done")]),
+          h_flex().gap(8).flex_wrap().children([this.ui.button("pending","Pending",(_e,cx)=>{this.leaveBatch();this.section="pending";this.reconcile(cx);cx.notify();},this.section==="pending"),this.ui.button("done","Done / dismissed",(_e,cx)=>{this.leaveBatch();this.section="done";this.reconcile(cx);cx.notify();},this.section==="done")]),
           this.ui.label(`${list.length} sessions · ${list.reduce((n,g)=>n+g.rows.length,0)} loaded asks`,true)
         ]),
         div().id("session-group-viewport").relative().flex_1().min_h(0).w_full().on_size_change((size,cx)=>{if(Math.abs(this.groupsHeight-size.height)>1||Math.abs(this.groupsWidth-size.width)>1){this.groupsHeight=size.height;this.groupsWidth=size.width;cx.notify();}}).children([
@@ -393,7 +455,6 @@ export default class AIQ extends View {
   }
   askView(row,group,cx) {
     const index=group.rows.findIndex(r=>rowKey(r)===rowKey(row)),peeking=this.selection.peek===rowKey(row),data=this.detail?.value;
-    const dismissable=group.rows.filter(r=>r.state==="open"||r.state==="probably-done");
     const restore=row.state==="dismissed"||row.state==="closed";
     const question=v_flex().h_full().flex_1().min_w(0).min_h(0).children([
       v_flex().px(24).py(16).gap(10).border_b(1).border_color(this.ui.colors().border).children([
@@ -403,7 +464,7 @@ export default class AIQ extends View {
         ]),
         ...(group.name?[this.ui.label(group.workspace,true)]:[]),
         this.ui.label(`${row.provider} · ${row.conversation_id.slice(0,8)} · ${row.machine??"Here"}`,true),
-        ...(dismissable.length?[h_flex().gap(8).children([this.ui.button("batch",`Dismiss ${dismissable.length} session asks`,(_e,cx)=>this.dismiss(dismissable,cx),false,this.busy)])]:[])
+...this.batchControls(group)
       ]),
       this.ui.panel("question").child(v_flex().gap(16).children([
         this.ui.label(`First asked ${localTime(row.raised_at_ms)}${row.repeats?" · repeated "+row.repeats+" times":""} · Ask ${row.id}`,true),

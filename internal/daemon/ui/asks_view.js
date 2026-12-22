@@ -230,7 +230,7 @@ export function createAsksView(document, data, options) {
   function selectInbox(row){
     if(!inbox||phase!=="ready"||!root?.isConnected||row&&!row.group.expanded)return;
     if(row&&selectedInbox===row){syncSessions();controls();return;}
-    if(row&&selectedSession!==row.session)cancelBulk();
+    if(row&&selectedSession!==row.session)cancelBulk();else closeConfirm();
     if(selectedInbox){selectedInbox.panel.hidden=true;selectedInbox.article.append(selectedInbox.panel);selectedInbox.pick.removeAttribute("aria-current");selectedInbox.article.setAttribute("data-selected","false");}
     selectedInbox=row;inboxPanel.replaceChildren();
     if(row){selectedSession=row.session;syncSessions();if(sessionQuestions)selectedSession.item.append(sessionQuestions);row.panel.hidden=false;inboxPanel.append(row.panel);row.pick.setAttribute("aria-current","true");row.article.setAttribute("data-selected","true");}
@@ -265,6 +265,8 @@ export function createAsksView(document, data, options) {
   }
   function setFilter(value,explicit=false){
     if(phase!=="ready"||!inbox||typeof value!=="string")return false;
+    // The page applies the same filter again after each announcement.
+    if(filterText!==value.toLocaleLowerCase())closeConfirm();
     filterText=value.toLocaleLowerCase();
     if(!selectedInbox||!matches(selectedInbox)){
       const row=rows.find(row=>row.session===selectedSession&&row.data.state==="open"&&matches(row))??
@@ -280,9 +282,12 @@ export function createAsksView(document, data, options) {
     catch{if(eligible(row))status.textContent="Could not update this ask. Refresh Asks before trying again.";}
     finally{if(actionFlight===token)actionFlight=null;if(phase==="ready")controls();}
   }
-  function cancelBulk(){
+  function closeConfirm(){
     for(const remove of bulkRemoves.splice(0))remove();
     bulkIntent=null;if(bulkConfirm){bulkConfirm.hidden=true;bulkConfirm.replaceChildren();}
+  }
+  function cancelBulk(){
+    closeConfirm();
     try{bulkFlight?.abort.abort();}catch{}
   }
   function prepareBulk(){
@@ -292,7 +297,9 @@ export function createAsksView(document, data, options) {
     const session=selectedSession,items=Object.freeze(session.rows.filter(row=>row.data.state==="open").map(row=>Object.freeze({id:row.data.id,revision:row.data.revision,action:"dismiss"})));
     const intent={session,items};bulkIntent=intent;bulkConfirm.replaceChildren();bulkConfirm.hidden=false;
     const scope=node("p","",`Dismiss all ${items.length} pending asks in ${session.workspace}?`),identity=node("p","",`${session.provider} · ${session.id}`),confirm=button(`Dismiss ${items.length} asks`),cancel=button("Cancel");
-    bulkConfirm.append(scope,identity,confirm,cancel);
+    bulkConfirm.append(scope,identity);
+    if(session.rows.some(row=>row.data.state==="open"&&!matches(row)))bulkConfirm.append(node("p","","This includes asks the filter hides."));
+    bulkConfirm.append(confirm,cancel);
     bind(cancel,"click",()=>{cancelBulk();bulkButton.focus();});
     bind(confirm,"click",async()=>{
       if(bulkIntent!==intent||phase!=="ready"||selectedSession!==session||!root?.isConnected||bulkFlight)return;

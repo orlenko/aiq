@@ -249,8 +249,8 @@ body:has(#nav-app-root[data-auth-controls="true"]:not([hidden])) #nav-auth-root 
 .nav-ask-context .nav-controller-refresh {position:static;float:right;}
 .nav-ask-context .nav-feed {font-size:.9rem;}
 .nav-ask-context .nav-feed-outline {display:none;}
-.nav-ask-action-notice {display:flex;align-items:center;gap:.75rem;margin:.5rem var(--nav-page-gutter);padding:.5rem .75rem;background:var(--nav-band);font-size:.85rem;}
-.nav-ask-action-notice button {min-height:1.8rem;font-size:.8rem;}
+.nav-ask-action-notice {display:flex;align-items:center;gap:.75rem;margin:.5rem var(--nav-page-gutter);padding:.5rem 9rem .5rem .75rem;background:var(--nav-band);font-size:.85rem;overflow-wrap:anywhere;} /* Refresh Asks sits over its end. */
+.nav-ask-action-notice button {min-height:1.8rem;font-size:.8rem;flex-shrink:0;}
 .nav-asks-controller>.nav-asks-refresh {top:-3rem;}
 @media(max-width:65rem){.nav-asks-layout[data-context="true"]{grid-template-columns:minmax(0,1fr);}.nav-ask-context{border-inline-start:0;border-block-start:1px solid var(--nav-line);}}
 @media(max-width:45rem){.nav-app[data-nav-page="/long"] .nav-long{padding:1rem;}.nav-markdown-toggle{margin-left:auto;}.nav-ask-action-notice{margin:.5rem 1rem;}.nav-asks-controller>.nav-asks-refresh{right:1rem;}.nav-ask-context{padding:1rem;}}
