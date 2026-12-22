@@ -290,11 +290,58 @@ func SelectPane(pane string) error {
 	return err
 }
 
+// emptyPrompt reads a styled capture. A cursor at the beginning of a
+// draft looks just like an empty composer. Only accept text beyond the
+// cursor if tmux explicitly marked it faint (a suggested prompt).
+func emptyPrompt(row string, x int) (string, bool) {
+	if x < 1 || x > 5 {
+		return "", false
+	}
+	var prefix []rune
+	faint := false
+	for len(row) > 0 {
+		plain, rest, styled := strings.Cut(row, "\x1b")
+		for _, r := range plain {
+			if len(prefix) < x {
+				prefix = append(prefix, r)
+			} else if r != ' ' && !faint {
+				return "", false
+			}
+		}
+		if !styled {
+			break
+		}
+		attrs, tail, ok := strings.Cut(rest, "m")
+		if !ok || !strings.HasPrefix(attrs, "[") {
+			return "", false
+		}
+		row = tail
+	attributes:
+		for _, attr := range strings.Split(attrs[1:], ";") {
+			switch attr {
+			case "", "0", "22":
+				faint = false
+			case "2":
+				faint = len(prefix) == x
+			case "38", "48", "58":
+				// A color's mode, index or RGB component can also be 2.
+				break attributes
+			}
+		}
+	}
+	p := strings.TrimRight(string(prefix), " ")
+	switch strings.TrimSpace(p) {
+	case "›", "❯", ">":
+		return p, true
+	}
+	return "", false
+}
+
 // SendPrompt only submits the cue when a provider's empty prompt is at
 // the cursor and the resulting line contains exactly that cue. A draft,
 // editor, copy mode, wrapped line or changed pane must not receive Enter.
 func SendPrompt(pane string, pid int, text string) error {
-	line := func() (string, int, error) {
+	line := func(styled bool) (string, int, error) {
 		out, err := run("display-message", "-p", "-t", pane, "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y}")
 		var id string
 		var child, dead, mode, x, y int
@@ -302,23 +349,17 @@ func SendPrompt(pane string, pid int, text string) error {
 			return "", 0, fmt.Errorf("tmux prompt is not available")
 		}
 		row := fmt.Sprint(y)
-		b, err := exec.Command("tmux", "-u", "capture-pane", "-p", "-t", pane, "-S", row, "-E", row).Output()
+		args := []string{"-u", "capture-pane", "-p", "-t", pane, "-S", row, "-E", row}
+		if styled {
+			args = append(args, "-e")
+		}
+		b, err := exec.Command("tmux", args...).Output()
 		return strings.TrimRight(string(b), " \r\n"), x, err
 	}
-	before, x, err := line()
-	if err != nil || x < 1 || x > 5 {
+	before, x, err := line(true)
+	prefix, empty := emptyPrompt(before, x)
+	if err != nil || !empty {
 		return fmt.Errorf("tmux prompt is not empty")
-	}
-	// Empty composers can show a grey suggestion after the cursor.
-	runes := []rune(before)
-	if len(runes) > x {
-		runes = runes[:x]
-	}
-	prefix := string(runes)
-	switch strings.TrimSpace(prefix) {
-	case "›", "❯", ">":
-	default:
-		return fmt.Errorf("unrecognized tmux prompt")
 	}
 	if _, err := run("send-keys", "-t", pane, "-l", text); err != nil {
 		return err
@@ -326,8 +367,8 @@ func SendPrompt(pane string, pid int, text string) error {
 	// A TUI treats text that arrives in one burst as a paste; give it a
 	// moment before the Enter or the line stays in the composer.
 	time.Sleep(500 * time.Millisecond)
-	after, _, err := line()
-	body, found := strings.CutPrefix(after, strings.TrimRight(prefix, " "))
+	after, _, err := line(false)
+	body, found := strings.CutPrefix(after, prefix)
 	if err != nil || !found || strings.TrimSpace(body) != text {
 		return fmt.Errorf("tmux draft changed")
 	}

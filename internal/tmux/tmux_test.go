@@ -256,7 +256,7 @@ func TestSwitchPromptRefusesDraftOrChangedPane(t *testing.T) {
 case "$1" in
 display-message) echo "%3 $CHILD 0 $MODE $X 0" ;;
 capture-pane) echo "> my draft" ;;
-send-keys) if [ "$4" = Enter ]; then echo entered > "$MARKER"; fi ;;
+send-keys) echo sent > "$MARKER" ;;
 esac
 `), 0700); err != nil {
 		t.Fatal(err)
@@ -271,7 +271,23 @@ esac
 			t.Fatalf("submitted to unsafe pane: %+v", tc)
 		}
 		if _, err := os.Stat(os.Getenv("MARKER")); !os.IsNotExist(err) {
-			t.Fatalf("sent Enter: %+v", tc)
+			t.Fatalf("modified composer: %+v", tc)
+		}
+	}
+}
+
+func TestSwitchPromptSuggestions(t *testing.T) {
+	for row, want := range map[string]bool{
+		"❯":                           true,
+		"› \x1b[0;2m\x1b[39mTry this": true,
+		"› my draft":                  false,
+		"❯ \x1b[38;5;2mmy draft":      false,
+		"❯ \x1b[38;2;12;2;8mmy draft": false,
+		"❯ \x1b[2mhint\x1b[22mdraft":  false,
+		"❯ \x1b[2mdraft\x1b[0m more":  false,
+	} {
+		if _, ok := emptyPrompt(row, 2); ok != want {
+			t.Errorf("prompt %q: got %t, want %t", row, ok, want)
 		}
 	}
 }
