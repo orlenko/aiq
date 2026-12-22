@@ -6,11 +6,20 @@ export function mergeSessionRows(before,after) {
   for(const row of after){const old=rows.get(key(row));if(!old||row.updated_ms>=old.updated_ms)rows.set(key(row),row);}
   return [...rows.values()];
 }
+// matchRank puts messages with the whole query as one phrase before those with only its
+// words. An aiq from before that distinction finds only whole phrases and sends no flag.
+export const matchRank = row => row.match?.exact===false ? 1 : 0;
+// sortSessions orders rows by a column, within each match rank.
+export function sortSessions(rows,key,desc) {
+  const direction=desc?-1:1;
+  return rows.sort((a,b)=>matchRank(a)-matchRank(b)||direction*(typeof a[key]==="number"?a[key]-b[key]:String(a[key]??"").localeCompare(String(b[key]??""))));
+}
 // collapseChains shows each aiq long rollover chain as one row: its latest session
-// loaded, read as the whole chain. Rows outside a chain stay as they are.
+// loaded, read as the whole chain. Among search matches, one with the whole phrase
+// stands for the chain before a later one without. Rows outside a chain stay as they are.
 export function collapseChains(rows) {
   const best=new Map();
-  for(const r of rows){if(!r.chain)continue;const key=r.host+"\u001f"+r.chain.key,old=best.get(key);if(!old||r.chain.seq>old.chain.seq)best.set(key,r);}
+  for(const r of rows){if(!r.chain)continue;const key=r.host+"\u001f"+r.chain.key,old=best.get(key);if(!old||(matchRank(r)-matchRank(old)||old.chain.seq-r.chain.seq)<0)best.set(key,r);}
   return rows.filter(r=>!r.chain||best.get(r.host+"\u001f"+r.chain.key)===r).map(r=>r.chain?{...r,readChain:true}:r);
 }
 // sessionDivider names one session of a chain conversation above its messages.

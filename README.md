@@ -784,11 +784,15 @@ control remain in Herdr's existing terminal.
 In **Sessions**, typing filters the loaded rows. Press **Enter** or click
 **Search messages** to search conversation history on the selected machines.
 **All** sends the query to every listed machine. Each machine receives it as
-an encoded command argument, so avoid searching for secrets. Search looks
-for a literal, case-insensitive substring in the messages the reader shows,
-including older pages. Hidden setup records and tool output are excluded.
+an encoded command argument, so avoid searching for secrets. Search finds
+sessions where one message has every word you typed, in any order, ignoring
+case and line breaks. Put words in double quotes to match them as a phrase.
+Parts of words match; misspelled words do not. It covers the messages the
+reader shows, including older pages. Hidden setup records and tool output are
+excluded. A machine with an older aiq still finds only the literal text.
 
-Results appear as the search progresses. Select a row to see its excerpt or
+Results appear as the search progresses. Messages with everything you typed as
+one phrase come first; the chosen column sorts within each group. Select a row to see its excerpt or
 double-click to open the matching message. The live, asks and worker filters
 still apply. **Each session** shows separate hits in a rollover chain.
 **Stop search** keeps results so far. **Clear** returns to the loaded rows.

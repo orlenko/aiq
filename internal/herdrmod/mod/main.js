@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel, InputState, Popover, ScrollHandle, VirtualListScrollHandle, v_virtual_list, Scrollbar, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { exec, hc, machines, panes, focused, run, checking, nextCommand } from "herdr";
 import { Bridge, matchesTarget, utf8Bytes } from "./protocol.js";
-import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, sessionDivider, sameWindow, clockTime } from "./state.js";
+import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, matchRank, sortSessions, sessionDivider, sameWindow, clockTime } from "./state.js";
 import { appearances, createUI, loadAppearance, saveAppearance, makeProse } from "./ui.js";
 
 // Each card has four 20px lines, three 4px gaps, 24px of padding and a border.
@@ -498,7 +498,7 @@ export default class AIQ extends View {
     if(!this.splitChains)rows=collapseChains(rows);
     // A search anchor belongs to one transcript, never to a chain window.
     if(this.scan)for(const row of rows)row.readChain=false;
-    const direction=this.desc?-1:1,key=this.sort;rows.sort((a,b)=>direction*(typeof a[key]==="number"?a[key]-b[key]:String(a[key]??"").localeCompare(String(b[key]??""))));
+    sortSessions(rows,this.sort,this.desc);
     const keyFor=r=>[r.host,r.provider,r.kind,r.id||r.lease_id||r.cwd].join("\u001f");
     const selected=rows.find(r=>keyFor(r)===this.tableSelected);
     const cols=[["name","Session"],["cwd","Workspace"],["machine","Machine"],["provider","Provider"],["pending_asks","Asks"],["updated_ms","Last activity"],["live","Status"],["terminal","Terminal"]];
@@ -512,7 +512,7 @@ export default class AIQ extends View {
         }):this.ui.button("search-sessions","Search messages · "+(this.machine==="all"?"All machines":this.machine||"Here"),(_e,cx)=>this.searchSessions(cx),false,!q),
         ...(this.scan?[this.ui.button("clear-search","Clear",(_e,cx)=>{this.scan=null;this.sessionFilter.set_value("");this.tableSelected=null;cx.notify();})]:[]),
         ...[["hasAsks","Has asks"],["liveOnly","Live only"],["workers","Include workers"],["splitChains","Each session"]].map(([key,text])=>this.ui.button("filter-"+key,text,(_e,cx)=>{this[key]=!this[key];this.tablePage=0;cx.notify();},this[key])),
-        this.ui.label(this.scan?`${rows.length} matches shown`:`${rows.length} loaded rows`,true),div().flex_1(),
+        this.ui.label(this.scan?`${rows.length} matches shown${rows.some(matchRank)&&!rows.every(matchRank)?" · exact phrases first":""}`:`${rows.length} loaded rows`,true),div().flex_1(),
         ...this.sourceList().filter(s=>!this.scan&&s.sessions?.value?.data.window.cursor).map(s=>this.ui.button("older-"+machineKey(s.machine),"Older · "+(s.machine??"Here"),(_e,cx)=>this.load(s,"sessions",cx,{before:s.sessions.value.data.window.cursor},true),false,s.sessions.loading))
       ]),
       h_flex().gap(8).items_center().children([

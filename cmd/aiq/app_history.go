@@ -240,6 +240,7 @@ func (d appHistoryDeps) sessions(ctx context.Context, roots transcript.Roots, op
 			return appHistoryOutput{}, appHistoryFailure("invalid_request")
 		}
 	}
+	search := newMessageQuery(query)
 	// Amortize discovery across more files on subsequent search pages.
 	// Keep the same result bound for large sets of matches.
 	if query != "" && opts["before"] != "" && opts["limit"] == "" {
@@ -289,7 +290,7 @@ func (d appHistoryDeps) sessions(ctx context.Context, roots transcript.Roots, op
 		if query == "" {
 			row, err = parseSummary(one, candidate.candidate.Path)
 		} else {
-			row, match, omitted, err = d.searchSession(one, candidate.candidate.Path, query)
+			row, match, omitted, err = d.searchSession(one, candidate.candidate.Path, search)
 		}
 		cancelOne()
 		if errors.Is(err, transcript.ErrBudget) && parseCtx.Err() != nil && scanned > 0 && query != "" {
@@ -407,6 +408,8 @@ func (d appHistoryDeps) sessions(ctx context.Context, roots transcript.Roots, op
 type appHistoryMatch struct {
 	Excerpt string `json:"excerpt"`
 	Anchor  string `json:"anchor"`
+	// Exact says the whole query is in the message as one phrase, not just its words.
+	Exact bool `json:"exact"`
 }
 
 func appHistorySkipped(s *transcript.Session) int {
@@ -418,8 +421,9 @@ func appHistorySkipped(s *transcript.Session) int {
 }
 
 // Use the reader's exact projection, including its per-message display limit,
-// before paging. Every result has an anchor the conversation can open.
-func (d appHistoryDeps) searchSession(ctx context.Context, path, query string) (transcript.Summary, appHistoryMatch, int, error) {
+// before paging. Every result has an anchor the conversation can open. The first message
+// with the whole query as one phrase wins over an earlier one that only has its words.
+func (d appHistoryDeps) searchSession(ctx context.Context, path string, query messageQuery) (transcript.Summary, appHistoryMatch, int, error) {
 	s, _, err := d.cache.Session(ctx, path)
 	if ctx.Err() != nil || errors.Is(err, transcript.ErrPreparing) {
 		return transcript.Summary{}, appHistoryMatch{}, 0, transcript.ErrBudget
@@ -432,13 +436,24 @@ func (d appHistoryDeps) searchSession(ctx context.Context, path, query string) (
 		return transcript.Summary{}, appHistoryMatch{}, 0, transcript.ErrBudget
 	}
 	skipped := appHistorySkipped(s)
+	var hit appHistoryMatch
 	for _, m := range messages {
 		if ctx.Err() != nil {
+			if hit.Anchor != "" {
+				break // out of time: what was found still counts
+			}
 			return transcript.Summary{}, appHistoryMatch{}, 0, transcript.ErrBudget
 		}
-		if strings.Contains(strings.ToLower(m.Text), query) {
-			return transcript.Summarize(s), appHistoryMatch{Excerpt: convoSearchSnippet(m.Text, query), Anchor: m.Key}, skipped, nil
+		excerpt, exact, ok := query.match(m.Text)
+		if ok && (exact || hit.Anchor == "") {
+			hit = appHistoryMatch{Excerpt: excerpt, Anchor: m.Key, Exact: exact}
 		}
+		if exact {
+			break
+		}
+	}
+	if hit.Anchor != "" {
+		return transcript.Summarize(s), hit, skipped, nil
 	}
 	return transcript.Summary{Empty: true}, appHistoryMatch{}, skipped, nil
 }

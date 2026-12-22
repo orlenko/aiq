@@ -56,7 +56,7 @@ export function decode(stdout, kind, expectedHost=null) {
       require(object(r) && PROVIDERS.has(r.provider) && str(r.id,128) && str(r.cwd,8192) && str(r.name,2048) && Number.isSafeInteger(r.updated_ms));
       if (r.chain !== undefined) chain(r.chain);
       if (r.match !== undefined) require(object(r.match) && str(r.match.excerpt,2048) &&
-        str(r.match.anchor,128) && MESSAGE_KEY.test(r.match.anchor));
+        str(r.match.anchor,128) && MESSAGE_KEY.test(r.match.anchor) && [undefined,true,false].includes(r.match.exact));
     }
   } else if (kind === "quotas") {
     require(Array.isArray(d.accounts) && d.accounts.length<=10000);
