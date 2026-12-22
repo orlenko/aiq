@@ -170,8 +170,8 @@ Use the same launcher's `install` command first. Do not pass `--execute-trusted`
 - No route is independent of the author's vendor and model by construction.
 - Codex may take guidance from `AGENTS.md` at the pull request head, so a change can
   steer its own review. This is unverified.
-- `installer-test` cannot safely run on an outside contributor's code until it is in CI
-  or has a disposable environment. The maintainer owns this follow-up.
+- `installer-test` runs in CI. On a machine that holds account logins it still has no
+  disposable environment for an outside contributor's code.
 - Codex's read-only boundary is unverified. One route with distinct identities
   required proves nothing about independence.
 - `internal/testenv` guards only what the environment decides, and only the variables it
@@ -179,8 +179,8 @@ Use the same launcher's `install` command first. Do not pass `--execute-trusted`
   that sets its own variable to a real path, the daemon's default port, and provider
   binaries on `PATH` are outside it, and nothing yet checks that a new package's tests call
   `testenv.Main`.
-- `installer-test` is not in CI. No race run or secret, privacy or dependency scanner
-  is configured.
+- The race detector and `govulncheck` run weekly, not on each pull request. No secret or
+  privacy scanner is configured.
 - `main` has no branch protection, so the pull request rule is by practice.
 - A delegation held in a private instructions file is not technically protected. A session
   can claim one it does not hold, and cannot prove the owner started it. A merge made under
