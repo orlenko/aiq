@@ -20,6 +20,7 @@ import (
 	"github.com/orlenko/aiq/internal/pool"
 	"github.com/orlenko/aiq/internal/proc"
 	"github.com/orlenko/aiq/internal/state"
+	"github.com/orlenko/aiq/internal/terminal"
 	"github.com/orlenko/aiq/internal/tmux"
 	"github.com/orlenko/aiq/internal/transcript"
 )
@@ -31,7 +32,7 @@ import (
 // aiq long list                   long sessions and their drain state
 // aiq long drain <lease-id|.>     ask a session to wrap up and move now
 // aiq long attach [.|<id> [--started <unix>]] attach the workspace or an exact lease
-// aiq long stop <lease-id|.>      end the session and its tmux session
+// aiq long stop <lease-id|.>      end the session and its pane
 func cmdLong(args []string) error {
 	explicitBackend := len(args) > 0 && (args[0] == "--backend" || strings.HasPrefix(args[0], "--backend="))
 	backend, args, err := longBackendArgs(args)
@@ -123,11 +124,17 @@ func cmdLong(args []string) error {
 			a.st.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf("lease %d: stopped by user", l.ID), time.Now())
 			return nil
 		}
-		name := longrun.SessionName(a.cfg.Long.TmuxPrefix, l.Workspace)
+		// Only the session's own pane goes; the user may have split others off.
+		exists := false
+		if l.Pane != "" {
+			if exists, err = terminal.Endable(l.Pane, l.PID); err != nil {
+				return err
+			}
+		}
 		a.st.ReleaseLease(l.ID)
 		a.st.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf("lease %d: stopped by user", l.ID), time.Now())
-		if tmux.HasSession(name) {
-			return tmux.Kill(name)
+		if exists {
+			return tmux.KillPane(l.Pane)
 		}
 		return nil
 	}

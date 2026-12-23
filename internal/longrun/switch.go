@@ -3,7 +3,6 @@ package longrun
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"time"
@@ -102,7 +101,7 @@ func (s *Supervisor) cancelSwitch(l state.Lease, now time.Time, reason string) {
 // A failed tmux start can leave a dead pane re-adopted under the daemon's
 // PID. Never use that placeholder as permission to replace a live child.
 func retryingSwitch(l state.Lease) bool {
-	if l.Drain != state.DrainWaiting || l.PID != os.Getpid() || l.TakeoverOf == 0 || herdr.IsRef(l.Pane) {
+	if !awaitsRetry(l) || herdr.IsRef(l.Pane) {
 		return false
 	}
 	p, err := tmux.PaneInfo(l.Pane)
