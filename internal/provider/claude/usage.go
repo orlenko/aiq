@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orlenko/aiq/internal/filelock"
 	"github.com/orlenko/aiq/internal/fsutil"
+	"github.com/orlenko/aiq/internal/paths"
 	"github.com/orlenko/aiq/internal/redact"
 	"github.com/orlenko/aiq/internal/state"
 )
@@ -94,7 +97,17 @@ func LoadGrant(path string) (*Grant, error) {
 	return &g, nil
 }
 
+// SaveGrant writes a new grant, after any refresh of the old one is done.
 func SaveGrant(path string, g *Grant) error {
+	unlock, err := lockGrant(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writeGrant(path, g)
+}
+
+func writeGrant(path string, g *Grant) error {
 	data, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return err
@@ -268,28 +281,64 @@ type Usage struct {
 	Extra *state.ExtraUsage
 }
 
-// freshGrant loads the grant at path, refreshing and writing it back when
-// it is close to expiry.
-func freshGrant(path string, now time.Time) (*Grant, error) {
-	g, err := LoadGrant(path)
+// refreshDue says whether g is close to expiry.
+func (g *Grant) refreshDue(now time.Time) bool {
+	exp := g.expiresAt()
+	return !exp.IsZero() && exp.Sub(now) < refreshSkew
+}
+
+// grantLockWait outlasts a refresh another process is making.
+const grantLockWait = httpTimeout + 5*time.Second
+
+// lockGrant keeps other aiq processes from refreshing or replacing the grant
+// at path until the returned function runs.
+func lockGrant(path string) (func(), error) {
+	if err := os.MkdirAll(paths.LocksDir(), 0o700); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(path)))
+	f, err := os.OpenFile(filepath.Join(paths.LocksDir(), "grant-"+hex.EncodeToString(sum[:8])+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if exp := g.expiresAt(); !exp.IsZero() && exp.Sub(now) < refreshSkew {
-		refreshed, err := g.Refresh()
-		if err != nil {
-			if exp.Before(now) {
-				return nil, fmt.Errorf("grant expired and %v — run: aiq account authorize", err)
-			}
-			// Still valid for a few minutes; use it and try again next time.
-		} else {
-			if err := SaveGrant(path, refreshed); err != nil {
-				return nil, fmt.Errorf("save refreshed grant: %w", err)
-			}
-			g = refreshed
-		}
+	if err := filelock.WaitExclusive(f, grantLockWait); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("poll grant lock: %w", err)
 	}
-	return g, nil
+	return func() { f.Close() }, nil
+}
+
+// freshGrant loads the grant at path, refreshing and writing it back when
+// it is close to expiry. A refresh spends the refresh token, so only one
+// process makes it and the others read what it saved.
+func freshGrant(path string, now time.Time) (*Grant, error) {
+	g, err := LoadGrant(path)
+	if err != nil || !g.refreshDue(now) {
+		return g, err
+	}
+	unlock, err := lockGrant(path)
+	if err != nil {
+		if g.expiresAt().Before(now) {
+			return nil, fmt.Errorf("grant expired and %w", err)
+		}
+		return g, nil
+	}
+	defer unlock()
+	if g, err = LoadGrant(path); err != nil || !g.refreshDue(now) {
+		return g, err
+	}
+	refreshed, err := g.Refresh()
+	if err != nil {
+		if g.expiresAt().Before(now) {
+			return nil, fmt.Errorf("grant expired and %v — run: aiq account authorize", err)
+		}
+		// Still valid for a few minutes; use it and try again next time.
+		return g, nil
+	}
+	if err := writeGrant(path, refreshed); err != nil {
+		return nil, fmt.Errorf("save refreshed grant: %w", err)
+	}
+	return refreshed, nil
 }
 
 func authHeaders(g *Grant) map[string]string {
