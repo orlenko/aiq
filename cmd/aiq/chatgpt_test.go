@@ -95,6 +95,22 @@ func TestChatGPTPIDs(t *testing.T) {
 	}
 }
 
+func TestSkydiveRunning(t *testing.T) {
+	const skydive = "/Users/x/.codex/skydive/Skydive.app/Contents/MacOS/Skydive"
+	for line, want := range map[string]bool{
+		"   20 " + skydive + "\n":              true,
+		"   20 " + skydive + " --flag\n":       true,
+		"   21 vim " + skydive + "\n":          false,
+		"   21 /usr/bin/vim " + skydive + "\n": false,
+		"   22 Contents/SharedSupport/SkydiveHelper.app/Contents/MacOS/SkydiveHelper\n": false,
+		chatgptLine(23, ""): false,
+	} {
+		if got := skydiveRunning(chatgptLine(10, "/homes/codex1/.aiq-chatgpt") + line); got != want {
+			t.Errorf("%q: got %v", line, got)
+		}
+	}
+}
+
 // open passes its environment on to the app, so a secret or a session marker
 // of the terminal must not be in it.
 func TestChatGPTGetsACleanEnvironment(t *testing.T) {

@@ -132,6 +132,9 @@ func (a *app) runChatGPT(f runFlags, d chatgptDesktop) error {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, a.launchBanner(acc, reason, f.launchScope(a.pool.ModelScope("codex")), time.Now(), term.IsTerminal(int(os.Stderr.Fd())), stderrStyled()))
+	if pid == 0 && skydiveRunning(procs) {
+		fmt.Fprintln(os.Stderr, "aiq: Skydive is already running, and may not open from this window. If it does not, quit Skydive and open it again there.")
+	}
 	// With the profile already open, the app passes this start on to that
 	// window and quits.
 	if err := d.open(app, home, profile); err != nil {
@@ -197,6 +200,21 @@ func chatgptPIDs(ps, app, profile string) (onProfile, plain int) {
 		}
 	}
 	return onProfile, plain
+}
+
+// skydiveRunning looks for the app's Skydive companion in the same listing.
+// One copy serves the whole Mac and outlives the ChatGPT that opened it; a
+// ChatGPT on another account asks that copy to connect, and can time out. Its
+// background helper is another program and does not get in the way.
+func skydiveRunning(ps string) bool {
+	for _, line := range strings.Split(ps, "\n") {
+		_, args, _ := strings.Cut(strings.TrimSpace(line), " ")
+		dir, rest, ok := strings.Cut(strings.TrimSpace(args), "/Skydive.app/Contents/MacOS/Skydive")
+		if ok && strings.HasPrefix(dir, "/") && !strings.Contains(dir, " /") && (rest == "" || rest[0] == ' ') {
+			return true
+		}
+	}
+	return false
 }
 
 func findChatGPT() (string, error) {

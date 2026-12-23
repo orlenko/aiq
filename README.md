@@ -1152,8 +1152,13 @@ app's profile is in the account home, in `.aiq-chatgpt/`.
 aiq chooses the account when the app starts and does not move an open window:
 when the account runs low, `aiq chatgpt --next` opens another. An app update
 may reopen ChatGPT without its account, on your own `~/.codex` login; quit it
-and run `aiq chatgpt` again. aiq does not control which copy of the app the
-Skydive companion follows.
+and run `aiq chatgpt` again.
+
+The Skydive companion is one copy for the whole Mac, and it keeps running after
+ChatGPT quits. If it does not open from an account's window, quit Skydive and
+open it again there. If it reports "Operation not permitted", it could not
+update from that window: quit ChatGPT, open it from the Dock, open Skydive once
+so it updates, then quit both and run `aiq chatgpt` again.
 
 ### Leave a long job running
 
