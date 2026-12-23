@@ -502,6 +502,8 @@ func TestAppHistorySearchWords(t *testing.T) {
 		{"The harbor has a red gate.", "Paint the red harbor."}, // words, then the phrase
 		{"A harbor, once red."},                                 // words only
 		{"Only red here.", "Only the harbor here."},             // in two messages
+		{"A red harbro.", "Harbor is not red."},                 // a typo, then the words
+		{"A red harbro."},                                       // a typo
 	} {
 		id := appHistoryFixtureID(8, i)
 		path := filepath.Join(projects, "invented", id+".jsonl")
@@ -521,8 +523,12 @@ func TestAppHistorySearchWords(t *testing.T) {
 	}
 	got := search("Red Harbor")
 	phrase, words := got[appHistoryFixtureID(8, 0)], got[appHistoryFixtureID(8, 1)]
-	if len(got) != 2 || phrase["exact"] != true || phrase["excerpt"] != "Paint the red harbor." || words["exact"] != false {
+	if len(got) != 4 || phrase["exact"] != true || phrase["excerpt"] != "Paint the red harbor." || words["exact"] != false {
 		t.Fatalf("got %v", got)
+	}
+	late, typo := got[appHistoryFixtureID(8, 3)], got[appHistoryFixtureID(8, 4)]
+	if late["approximate"] != false || late["excerpt"] != "Harbor is not red." || typo["approximate"] != true || typo["exact"] != false || typo["excerpt"] != "A red harbro." {
+		t.Fatalf("typos: %v, %v", late, typo)
 	}
 	reader := appData(t, appCall(t, env, "conversation", "--provider", "claude", "--id", appHistoryFixtureID(8, 0), "--anchor", phrase["anchor"].(string)))
 	opened := ""

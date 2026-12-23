@@ -26,7 +26,7 @@ func TestMessageQuery(t *testing.T) {
 		{`"done`, true, true},               // no partner: text
 		{`"plan" "nowhere"`, false, false},
 		{"koza nowhere", false, false},
-		{"kozza", false, false}, // no typos
+		{"kozza", false, false}, // a typo is for matchTypos
 		{`""`, false, false},
 	} {
 		excerpt, exact, ok := newMessageQuery(c.query).match(text)
@@ -36,6 +36,49 @@ func TestMessageQuery(t *testing.T) {
 	}
 	if _, _, ok := newMessageQuery(`"`).match(text); !ok {
 		t.Error("a lone quote mark is text")
+	}
+}
+
+func TestMessageQueryTypos(t *testing.T) {
+	const text = "Invented plan:\n  the migrations deploy to the\tKoza host at 1f3ac, for Café Вокзал and a modern \"check list\"."
+	for _, c := range []struct {
+		query, shows string // shows is "" for no match
+	}{
+		{"kozza", "Koza"},                    // extra
+		{"deplo", "deploy"},                  // part of a word, as typed
+		{"dploy", "deploy"},                  // missing
+		{"deplou", "deploy"},                 // wrong
+		{"deplyo koza", "Koza"},              // swapped, beside a word as typed
+		{"migratoin", "migrations"},          // in the start of a longer word
+		{"invnted plan: deplyo", "Invented"}, // two words, one typo each
+		{"вокзла", "Вокзал"},
+		{"model", ""},           // modern is not one typo away
+		{"dpeloy hots", ""},     // a short word must be there as typed
+		{"dpelyo", ""},          // two typos
+		{"1f3ad", ""},           // an id
+		{"deplyo nowhere", ""},  // every word counts
+		{`"deplyo"`, ""},        // quoted
+		{`deplyo "deplyo"`, ""}, // quoted as well
+		{`"chekc list"`, ""},    // in a phrase
+		{`deplyo "list check"`, ""},
+		{`deplyo "check list"`, "check list"},
+	} {
+		excerpt, ok := newMessageQuery(c.query).matchTypos(text)
+		if ok != (c.shows != "") || !strings.Contains(excerpt, c.shows) {
+			t.Errorf("%s: %q, ok %v, want %q", c.query, excerpt, ok, c.shows)
+		}
+	}
+}
+
+// Text without spaces is one long word, and the mod refuses an excerpt over 2048 bytes.
+func TestMessageQueryTypoInALongWord(t *testing.T) {
+	long := strings.Repeat("東", 3000)
+	excerpt, ok := newMessageQuery("migratoin").matchTypos("the migration" + long + " ran")
+	if !ok || !strings.Contains(excerpt, "the migration") || len(excerpt) > 2048 || !utf8.ValidString(excerpt) {
+		t.Errorf("%d bytes, ok %v", len(excerpt), ok)
+	}
+	if _, ok := newMessageQuery("deplyo").matchTypos("deploy" + long); ok {
+		t.Error("a short word matched the start of a long one")
 	}
 }
 
@@ -69,6 +112,14 @@ func BenchmarkMessageQuery(b *testing.B) {
 			}
 		})
 	}
+	b.Run("typos", func(b *testing.B) {
+		q := newMessageQuery("habror zebra")
+		b.SetBytes(int64(len(text)))
+		for b.Loop() {
+			q.match(text)
+			q.matchTypos(text)
+		}
+	})
 	b.Run("literal", func(b *testing.B) { // what the search did before terms
 		b.SetBytes(int64(len(text)))
 		for b.Loop() {

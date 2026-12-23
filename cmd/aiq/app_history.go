@@ -410,6 +410,8 @@ type appHistoryMatch struct {
 	Anchor  string `json:"anchor"`
 	// Exact says the whole query is in the message as one phrase, not just its words.
 	Exact bool `json:"exact"`
+	// Approximate says a word matched only with a typo.
+	Approximate bool `json:"approximate"`
 }
 
 func appHistorySkipped(s *transcript.Session) int {
@@ -422,7 +424,8 @@ func appHistorySkipped(s *transcript.Session) int {
 
 // Use the reader's exact projection, including its per-message display limit,
 // before paging. Every result has an anchor the conversation can open. The first message
-// with the whole query as one phrase wins over an earlier one that only has its words.
+// with the whole query as one phrase wins over an earlier one that only has its words, and
+// either wins over one that has them only with a typo.
 func (d appHistoryDeps) searchSession(ctx context.Context, path string, query messageQuery) (transcript.Summary, appHistoryMatch, int, error) {
 	s, _, err := d.cache.Session(ctx, path)
 	if ctx.Err() != nil || errors.Is(err, transcript.ErrPreparing) {
@@ -445,8 +448,12 @@ func (d appHistoryDeps) searchSession(ctx context.Context, path string, query me
 			return transcript.Summary{}, appHistoryMatch{}, 0, transcript.ErrBudget
 		}
 		excerpt, exact, ok := query.match(m.Text)
-		if ok && (exact || hit.Anchor == "") {
+		if ok && (exact || hit.Anchor == "" || hit.Approximate) {
 			hit = appHistoryMatch{Excerpt: excerpt, Anchor: m.Key, Exact: exact}
+		} else if !ok && hit.Anchor == "" {
+			if excerpt, ok = query.matchTypos(m.Text); ok {
+				hit = appHistoryMatch{Excerpt: excerpt, Anchor: m.Key, Approximate: true}
+			}
 		}
 		if exact {
 			break
