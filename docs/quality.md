@@ -1,21 +1,7 @@
 # Quality gates
 
-aiq uses the shared [software-quality](https://github.com/orlenko/software-quality)
-runner, pinned in `.quality/lock.json` and configured in `.quality/config.json`.
-
-## Adoption status
-
-| Stage | Status |
-| --- | --- |
-| Configured | Yes |
-| Tool installed | On the maintainer's Mac only, outside this repository |
-| Runner checks executed | No. Execution is off (`trusted_local: false`) |
-| Review attested to the runner | No. Nobody can yet attest the required boundary |
-| Verified adoption | No |
-
-`doctor` therefore exits 2 (incomplete). That is the expected result, and it is not
-a pass. The [review and test process](../AGENTS.md#review-and-test-process) and the
-steps below are what apply today.
+The merge, tag and install rules, how to run checks safely, and the threat model. The
+[review and test process](../AGENTS.md#review-and-test-process) is in `AGENTS.md`.
 
 ## Integrating a change
 
@@ -85,15 +71,14 @@ detail checks that. Only sessions the owner has allowed get private-record detai
 
 ## Checks and their effects
 
-The runner configuration lists four checks. Execution stays off because no wrapper
-contains these effects, and a temporary `HOME` is not containment.
+A temporary `HOME` does not contain these effects.
 
-| Check | Effects outside its snapshot |
+| Check | Effects outside the checkout |
 | --- | --- |
 | `gofmt` | None expected |
 | `vet` | Writes the Go build cache; may download modules |
 | `go-test` | The same. Each package's tests run with tmux, the provider homes and aiq data pointed at a temporary directory by `internal/testenv`; the `go` command a test runs keeps the caller's Go settings |
-| `installer-test` | Uses fake commands and temporary homes, and inherits the caller's environment and `PATH` |
+| `installer-test` (`python3 -m unittest discover -s tests`) | Uses fake commands and temporary homes, and inherits the caller's environment and `PATH` |
 
 ## Threat model
 
@@ -150,23 +135,8 @@ all of the above, and logs written by other tools. The owner decided on 2026-11-
 protect the status page and API from other users on the same machine; a follow-up will take
 launch arguments and event history out of the API.
 
-## Running the runner
-
-The launcher, trust module, core archive, cache and state must all live outside this
-checkout, and a launcher inside it must never be used. Check each file against
-`.quality/lock.json` and the approved digests before loading it.
-
-```sh
-python3 -I -S "$BOOTSTRAP/quality_launch.py" doctor \
-  --repo "$TARGET" --base "$BASE" --head "$HEAD" --identity orlenko/aiq \
-  --cache "$CACHE" --state "$STATE"
-```
-
-Use the same launcher's `install` command first. Do not pass `--execute-trusted`.
-
 ## Known gaps
 
-- No recorded review attestation, so the required route stays incomplete.
 - No route is independent of the author's vendor and model by construction.
 - Codex may take guidance from `AGENTS.md` at the pull request head, so a change can
   steer its own review. This is unverified.
