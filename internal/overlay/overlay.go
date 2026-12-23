@@ -262,19 +262,21 @@ func adoptNewer(overlayPath, realPath string) error {
 // rotateBackup moves src to <real>.aiq-bak, shifting older backups to
 // .aiq-bak.1 .. .aiq-bak.3. Nothing is ever unlinked outright.
 func rotateBackup(src, realPath string) error {
+	// Checked before anything shifts: a refusal on every launch would push
+	// the backups out one by one.
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; refusing to rotate it", src)
+	}
 	base := realPath + ".aiq-bak"
 	os.Remove(base + ".3")
 	for i := 2; i >= 1; i-- {
 		os.Rename(fmt.Sprintf("%s.%d", base, i), fmt.Sprintf("%s.%d", base, i+1))
 	}
 	os.Rename(base, base+".1")
-	info, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink now; refusing to rotate it", src)
-	}
 	return os.Rename(src, base)
 }
 

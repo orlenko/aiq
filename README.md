@@ -353,8 +353,10 @@ release that will not start is replaced by the version that was there.
 Running sessions keep the binary they started with; the next start, by hand
 or by a takeover, gets the new one. While a reinstall runs, a marker in
 `~/.local/share/aiq/updating/` holds every launch (up to five minutes) so
-nothing starts a half-installed CLI. Claude Code from the native installer
-updates itself and is left alone. `[updates] enabled = false` turns this off.
+nothing starts a half-installed CLI. An update that a daemon restart or a power
+cut interrupts is finished, or put back, when the daemon starts again. Claude
+Code from the native installer updates itself and is left alone. `[updates]
+enabled = false` turns this off.
 
 ### Native Herdr terminals
 
