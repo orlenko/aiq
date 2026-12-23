@@ -63,14 +63,28 @@ func loginHint(deviceAuth bool, id string) string {
 // DefaultDeviceAuth is Headless for the current process.
 func DefaultDeviceAuth() bool { return Headless(os.Getenv, runtime.GOOS) }
 
+// private names what an account home keeps for itself.
+var private = []string{
+	"auth.json",
+	// The app-server daemon runs under one account's auth and Codex refuses a
+	// symlinked state directory.
+	"app-server-daemon", "app-server-control",
+	// The desktop app's window, project and per-login state, and its
+	// installation id. It saves the JSON with a rename, which replaces a
+	// link; adopting that file would put one account's state over the copy
+	// the app uses on the real home.
+	".codex-global-state.json", ".codex-global-state.json.bak",
+	".codex-global-state.sqlite", ".codex-global-state.sqlite-wal",
+	".codex-global-state.sqlite-shm", ".codex-global-state.sqlite-journal",
+	".codex-automation-installation.json",
+}
+
 // OverlaySpec describes an account home layered over the real ~/.codex.
 func OverlaySpec(home string) overlay.Spec {
 	return overlay.Spec{
-		Real:    paths.RealCodexHome(),
-		Overlay: home,
-		// The app-server daemon runs under one account's auth and Codex
-		// refuses a symlinked state directory, so each account keeps its own.
-		Exclude:      []string{"auth.json", "app-server-daemon", "app-server-control"},
+		Real:         paths.RealCodexHome(),
+		Overlay:      home,
+		Exclude:      private,
 		SkipPrefixes: []string{".DS_Store", ".aiq-"},
 		LockDir:      paths.LocksDir(),
 	}

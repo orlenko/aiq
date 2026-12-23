@@ -1000,7 +1000,11 @@ func (a *app) accountRename(oldID, newName string, keepHome bool) error {
 	var busy []string
 	for _, l := range live {
 		if l.AccountID == acc.ID {
-			busy = append(busy, fmt.Sprintf("lease %d (%s, pid %d, %s)", l.ID, l.Mode, l.PID, shortHome(l.Cwd)))
+			where := shortHome(l.Cwd)
+			if l.Cwd == "" {
+				where = l.Workspace // the ChatGPT app has no directory
+			}
+			busy = append(busy, fmt.Sprintf("lease %d (%s, pid %d, %s)", l.ID, l.Mode, l.PID, where))
 		}
 	}
 	if len(busy) > 0 {

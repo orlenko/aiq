@@ -278,7 +278,7 @@ func (env appEnv) linkSessionTargets(ctx context.Context, data any) {
 			continue
 		}
 		id := strconv.FormatInt(l.ID, 10)
-		if l.Mode != state.ModeInteractive || l.Depth != 0 || represented[id] {
+		if l.Mode != state.ModeInteractive || l.Depth != 0 || l.Workspace == chatgptWorkspace || represented[id] {
 			continue
 		}
 		term, reason := t.forLease(l.ID)

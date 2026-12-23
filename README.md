@@ -1135,6 +1135,26 @@ aiq run auto --model-tier 2 --effort 2   # cheap and quick
 Add `-- "initial prompt"` to open the session with a first message already
 sent.
 
+### Open the ChatGPT desktop app on a pool account
+
+```bash
+aiq chatgpt                    # the account aiq picks, kept until it runs low
+aiq chatgpt --account codex2   # a specific one
+aiq chatgpt --next             # another account than last time
+```
+
+macOS only, with the ChatGPT app that includes Codex. Each account opens as a
+separate copy of the app, so several can run at once, beside the one you open
+from the Dock. Threads, skills and `config.toml` are shared with `~/.codex`.
+The login, the project list and the window state belong to each account. The
+app's profile is in the account home, in `.aiq-chatgpt/`.
+
+aiq chooses the account when the app starts and does not move an open window:
+when the account runs low, `aiq chatgpt --next` opens another. An app update
+may reopen ChatGPT without its account, on your own `~/.codex` login; quit it
+and run `aiq chatgpt` again. aiq does not control which copy of the app the
+Skydive companion follows.
+
 ### Leave a long job running
 
 ```bash
@@ -1438,6 +1458,8 @@ for anything else.
 aiq                                  start menu (on a terminal)
 aiq claude [args...]                 same as the shim: route and launch
 aiq codex  [args...]
+aiq chatgpt [--account <name>] [--next]
+                                     the ChatGPT desktop app on a routed Codex account (macOS)
 aiq run <provider> [--account <name>] [--next] [--mode interactive|worker] -- [args...]
 
 aiq status [--json] [--refresh] [--explain] [--events N]

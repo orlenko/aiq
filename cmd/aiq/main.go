@@ -65,6 +65,8 @@ Launch (what the PATH shims call):
   aiq claude [args...]            same as: aiq run claude -- args
   aiq codex  [args...]
   aiq agy    [args...]
+  aiq chatgpt [--account <name>] [--next]
+                                  open the ChatGPT desktop app on a routed Codex account (macOS)
 
 Pool:
   aiq route [--supported claude,codex,agy] [--exclude <provider>/<name>]…
@@ -268,6 +270,8 @@ func main() {
 		}
 	case "claude", "codex", "agy":
 		err = cmdRun(cmd, append([]string{"--"}, args...))
+	case "chatgpt":
+		err = cmdChatGPT(args)
 	case "route":
 		err = cmdRoute(args)
 	case "status":
