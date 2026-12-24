@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orlenko/aiq/internal/pool"
+	"github.com/orlenko/aiq/internal/provider/claude"
 	"github.com/orlenko/aiq/internal/state"
 )
 
@@ -177,6 +179,68 @@ func TestAccountRemovePurgeKeepsASharedHome(t *testing.T) {
 	out, err = stdoutOf(t, func() error { return a.accountRemove(second.ID, true) })
 	if _, statErr := os.Stat(second.Home); err != nil || !os.IsNotExist(statErr) {
 		t.Errorf("last purge: %v, %q, home %v", err, out, statErr)
+	}
+}
+
+// A purge deletes the home a session runs from, so it waits for the session.
+func TestAccountPurgeWaitsForRunningSessions(t *testing.T) {
+	a := homeApp(t)
+	acc := addTestAccount(t, a, "codex", "work")
+	lease, err := a.st.AddLease(state.Lease{AccountID: acc.ID, Provider: "codex", Mode: state.ModeInteractive,
+		Hostname: pool.Hostname(), PID: os.Getpid(), StartedAt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = stdoutOf(t, func() error { return a.accountRemove(acc.ID, true) })
+	if err == nil || !strings.Contains(err.Error(), "codex/work has running sessions") {
+		t.Errorf("purge under a running session: %v", err)
+	}
+	if _, err := os.Stat(acc.Home); err != nil {
+		t.Errorf("the home: %v", err)
+	}
+	if _, err := a.st.GetAccount(acc.ID); err != nil {
+		t.Errorf("the account: %v", err)
+	}
+	if err := a.st.ReleaseLease(lease); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdoutOf(t, func() error { return a.accountRemove(acc.ID, true) }); err != nil {
+		t.Errorf("purge after it ended: %v", err)
+	}
+}
+
+// A purge takes the login with the home it belongs to, so an account added
+// later under the same name does not start with it. A login whose home stays,
+// here or with another account, stays too.
+func TestAccountPurgeRemovesTheKeychainLogin(t *testing.T) {
+	kc := fakeSecurity(t)
+	path := os.Getenv("PATH")
+	a := homeApp(t)
+	t.Setenv("PATH", path)
+	item := func(home string) string { return filepath.Join(kc, claude.KeychainService(home)) }
+	add := func(name string) state.Account {
+		acc := addTestAccount(t, a, "claude", name)
+		if err := os.WriteFile(item(acc.Home), []byte(`{"login":"invented"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return acc
+	}
+	purged, kept, shared := add("purged"), add("kept"), add("shared")
+	other := shared
+	other.ID, other.Name = "claude/other", "other"
+	if err := a.st.AddAccount(other); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		acc         state.Account
+		purge, gone bool
+	}{{purged, true, true}, {kept, false, false}, {shared, true, false}} {
+		if _, err := stdoutOf(t, func() error { return a.accountRemove(tc.acc.ID, tc.purge) }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(item(tc.acc.Home)); os.IsNotExist(err) != tc.gone {
+			t.Errorf("%s: keychain item gone = %v, want %v", tc.acc.ID, os.IsNotExist(err), tc.gone)
+		}
 	}
 }
 

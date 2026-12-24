@@ -176,6 +176,11 @@ func fixtureCore(t *testing.T) (Core, string) {
 	})
 	launchCtx, cancelLaunch := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelLaunch()
+	// A core that hc run starts by itself lacks the test's environment from
+	// 0.1.23 on.
+	if out, err := exec.CommandContext(launchCtx, "hc", "server", "start", "--json").CombinedOutput(); err != nil {
+		t.Fatalf("scratch core start: %v: %s", err, out)
+	}
 	cmd := exec.CommandContext(launchCtx, "hc", "run", "--bg", "--json", "--no-parent", "--cwd", root, "--", os.Args[0], "-test.run=^TestHerdrFixture$", "--", "runner")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()

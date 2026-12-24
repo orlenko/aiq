@@ -3,12 +3,15 @@ package claude
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/orlenko/aiq/internal/fsutil"
 )
 
 // Claude Code keeps its macOS credential in the login keychain, under a
@@ -47,9 +50,10 @@ func KeychainService(configDir string) string {
 }
 
 // ExportCredential copies the account's keychain credential into the config
-// directory so a CLI that cannot reach the keychain still authenticates. It
-// reports whether a file was written. A missing keychain item is not an
-// error: the CLI may already be using a file, or the account may need a
+// directory so a CLI that cannot reach the keychain still authenticates. A
+// file the CLI refreshed since the last export is newer than the unchanged
+// keychain copy and stays. It reports whether the file is there to use. A
+// missing keychain item is not an error: the CLI may already be using a file, or the account may need a
 // login, and both say so far more clearly than aiq could here.
 func ExportCredential(configDir string) (bool, error) {
 	if runtime.GOOS != "darwin" {
@@ -64,12 +68,16 @@ func ExportCredential(configDir string) (bool, error) {
 	if secret == "" {
 		return false, nil
 	}
+	digest := sha256.Sum256([]byte(secret))
+	sum := hex.EncodeToString(digest[:])
+	if last, err := os.ReadFile(exportMarker(configDir)); err == nil && strings.TrimSpace(string(last)) == sum && CredentialDrifted(configDir) {
+		return true, nil
+	}
 	path := credentialFile(configDir)
-	if err := os.WriteFile(path, []byte(secret), 0o600); err != nil {
+	if err := fsutil.WriteFileAtomic(path, []byte(secret)); err != nil {
 		return false, fmt.Errorf("write %s: %w", path, err)
 	}
-	sum := sha256.Sum256([]byte(secret))
-	os.WriteFile(exportMarker(configDir), []byte(hex.EncodeToString(sum[:])), 0o600)
+	os.WriteFile(exportMarker(configDir), []byte(sum), 0o600)
 	return true, nil
 }
 
@@ -134,11 +142,17 @@ func CopyKeychainCredential(oldDir, newDir string) (bool, error) {
 }
 
 // DeleteKeychainCredential removes the keychain credential for configDir.
+// None there is not an error.
 func DeleteKeychainCredential(configDir string) error {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
-	return exec.Command("security", "delete-generic-password", "-s", KeychainService(configDir)).Run()
+	err := exec.Command("security", "delete-generic-password", "-s", KeychainService(configDir)).Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == securityItemNotFound {
+		return nil
+	}
+	return err
 }
 
 // keychainAttr pulls one attribute out of `security find-generic-password`

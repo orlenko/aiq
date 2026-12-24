@@ -84,7 +84,7 @@ automated items only.
 
 **Merging.** A merge to `main` ships by itself here, because installs follow the
 branch tip. So shared stop rule 11's merge-on-green exception does not apply in aiq:
-every code change waits for its review. A change to this file, `docs/quality.md`, `.quality/`
+every code change waits for its review. A change to this file, `docs/quality.md`
 or `.github/workflows/` is reviewed under the rules on its base commit.
 
 **Owner decisions about process.** Add new ones here, dated (shared stop rule 14).

@@ -489,6 +489,19 @@ test('Sessions searches selected machines through empty pages and opens the exac
   assert.equal(view.scroll.last,1);
 });
 
+test('the list says when matches are approximate, and so does the selected one',async()=>{
+  const {cx,view}=setup([row(1)]);view.tab='sessions';view.machine='';view.sessionFilter.set_value('mpa');
+  const near={...searchRow,id:'near',chain:undefined,match:{...searchRow.match,exact:false,approximate:true}};
+  view.bridge={read:async()=>searchPage([near,{...searchRow,chain:undefined}])};
+  view.searchSessions(cx);await cx.drain();
+  view.tableSelected=[host,'claude','session','near'].join('\u001f');
+  const labels=[],label=view.ui.label;
+  view.ui.label=(text,...rest)=>{labels.push(String(text));return label(text,...rest);};
+  view.sessionsView(cx);
+  assert.ok(labels.includes('2 matches shown · exact phrases first, approximate last'));
+  assert.ok(labels.includes('Opens at an approximate match'));
+});
+
 test('a stopped or superseded search cannot apply a late page or keep scanning',async()=>{
   const {cx,view}=setup([row(1)]),source=view.sources.get('');
   view.tab='sessions';view.sessionFilter.set_value('map');

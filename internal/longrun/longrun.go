@@ -254,9 +254,9 @@ type Supervisor struct {
 	labels map[shown]named
 	// whyFailed says a line could not be recorded, which is logged once.
 	whyFailed bool
-	// paneAlive, move, rename and windowName stand in for tmux in tests; nil
+	// paneState, move, rename and windowName stand in for tmux in tests; nil
 	// means the real ones.
-	paneAlive  func(pane string) (exists, running bool)
+	paneState  func(pane string) (exists, running bool, err error)
 	move       func(l state.Lease, acc state.Account, now time.Time)
 	rename     func(pane, name string) error
 	windowName func(pane string) (string, error)
@@ -466,13 +466,25 @@ func (s *Supervisor) evaluate(l state.Lease, now time.Time) {
 			return
 		}
 	} else if l.Pane != "" {
-		alive := tmux.PaneAlive
-		if s.paneAlive != nil {
-			alive = s.paneAlive
+		paneState := tmux.PaneState
+		if s.paneState != nil {
+			paneState = s.paneState
 		}
-		if exists, _ := alive(l.Pane); !exists {
+		exists, running, err := paneState(l.Pane)
+		switch {
+		case err != nil:
+			// Not an answer that the pane is gone: the next tick asks again.
+			if s.sayOnce(l, "pane query failed") {
+				s.Logf("lease %d: pane %s query failed, leaving it alone: %v", l.ID, l.Pane, err)
+			}
+			return
+		case !exists:
 			st.ReleaseLease(l.ID)
 			st.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf("lease %d: pane %s is gone, released", l.ID, l.Pane), now)
+			return
+		case running && awaitsRetry(l):
+			st.ReleaseLease(l.ID)
+			st.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf("lease %d: pane %s runs something else now, released", l.ID, l.Pane), now)
 			return
 		}
 		if l.Provider == "codex" && l.SwitchTo == "" {
@@ -1186,6 +1198,12 @@ func (s *Supervisor) readopt(l state.Lease, now time.Time) {
 	}
 	s.Pool.St.LogEvent(l.Provider, l.AccountID, "long", fmt.Sprintf(
 		"lease %d: every start in pane %s died at once; re-adopted as lease %d and waiting to retry", l.ID, l.Pane, id), now)
+}
+
+// awaitsRetry says whether readopt made l. Its pane was dead then, so
+// anything running there since is not this session.
+func awaitsRetry(l state.Lease) bool {
+	return l.PID == os.Getpid() && l.TakeoverOf != 0 && l.Drain == state.DrainWaiting
 }
 
 func fallbackOrder(l state.Lease, def []string) []string {

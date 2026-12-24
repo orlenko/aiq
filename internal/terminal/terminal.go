@@ -43,11 +43,36 @@ func Info(ref string) (tmux.Pane, error) {
 	return tmux.Pane{ID: r.Target(), Session: r.Session, PID: r.PID, Dead: r.State == "ended", StartCommand: "native Herdr agent"}, nil
 }
 
+// Respawn replaces the session that runs in ref as pid.
 func Respawn(ref string, pid int, dir string, args []string) error {
 	if herdr.IsRef(ref) {
 		return herdr.Replace(ref, pid, dir, args)
 	}
+	if exists, err := Endable(ref, pid); err != nil {
+		return err
+	} else if !exists {
+		return fmt.Errorf("pane %s is gone", ref)
+	}
 	return tmux.Respawn(ref, dir, tmux.Quote(args))
+}
+
+// Endable says whether a tmux pane is there to end. It refuses one that runs
+// something other than the session that ran there as pid: the user may have
+// started their own command in it since, and tmux ends whatever is in a pane.
+// A dead pane holds nothing.
+func Endable(ref string, pid int) (exists bool, err error) {
+	exists, running, err := tmux.PaneState(ref)
+	if err != nil || !running {
+		return exists, err
+	}
+	p, err := tmux.PaneInfo(ref)
+	if err != nil {
+		return true, err
+	}
+	if !p.Dead && p.PID != pid {
+		return true, fmt.Errorf("pane %s runs something else now (pid %d, not the session's %d); left alone", ref, p.PID, pid)
+	}
+	return true, nil
 }
 
 func Diagnostic(ref string) string {

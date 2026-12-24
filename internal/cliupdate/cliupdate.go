@@ -11,21 +11,29 @@
 //
 // An npm reinstall removes the package for a while. A marker file stands
 // while one runs, and every launch waits for it (see Wait), so neither a
-// takeover nor a worker starts a half-installed CLI.
+// takeover nor a worker starts a half-installed CLI. The marker also says
+// what is being installed where: one that outlives its updater (a daemon
+// restart, a power cut) is how the next daemon knows to finish the job.
 package cliupdate
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/orlenko/aiq/internal/filelock"
 	"github.com/orlenko/aiq/internal/paths"
+	"github.com/orlenko/aiq/internal/proc"
 )
 
 // Packages maps a provider to the npm package its CLI ships in.
@@ -137,11 +145,27 @@ func Wait(provider string, max time.Duration, notify func()) {
 // Runner runs a command and returns its combined output.
 type Runner func(ctx context.Context, env []string, name string, args ...string) (string, error)
 
-func execRunner(ctx context.Context, env []string, name string, args ...string) (string, error) {
+// execRunner runs the command in a process group of its own, so a daemon
+// restart that ends the daemon's group leaves an npm install to finish. Its
+// output goes to a file, as a pipe would break under it. It holds lock, when
+// given, open until it exits.
+func execRunner(ctx context.Context, lock *os.File, env []string, name string, args ...string) (string, error) {
+	out, err := os.CreateTemp("", "aiq-update-")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	cmd.Env, cmd.Stdout, cmd.Stderr = env, out, out
+	proc.NewGroup(cmd)
+	cmd.Cancel = func() error { return proc.KillGroup(cmd) }
+	if lock != nil && runtime.GOOS != "windows" {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
+	err = cmd.Run()
+	text, _ := os.ReadFile(out.Name())
+	return strings.TrimSpace(string(text)), err
 }
 
 // Updater checks each provider's CLI at most once per Interval.
@@ -155,6 +179,7 @@ type Updater struct {
 	Run   Runner // nil runs commands for real
 
 	last map[string]time.Time
+	lock *os.File // the marker of the update being made, locked
 }
 
 // Tick checks every provider whose interval has passed.
@@ -163,6 +188,9 @@ func (u *Updater) Tick(now time.Time) {
 		u.last = map[string]time.Time{}
 	}
 	for _, provider := range []string{"claude", "codex"} {
+		if !u.finishInterrupted(provider, now) {
+			continue
+		}
 		if t, ok := u.last[provider]; ok && now.Sub(t) < u.Interval {
 			continue
 		}
@@ -194,49 +222,174 @@ func (u *Updater) Check(provider string) string {
 	if !Newer(latest, in.Version) {
 		return ""
 	}
-	return u.update(in, latest)
+	return u.update(pending{Install: in, To: latest}, "")
 }
 
-func (u *Updater) update(in Install, latest string) string {
+// pending is what a marker holds: the update of Install to To. Failed is set
+// once neither version could be installed, which is recorded one time.
+type pending struct {
+	Install
+	To     string
+	Failed bool
+}
+
+func (p pending) write(f *os.File) error {
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return json.NewEncoder(f).Encode(p)
+}
+
+// recoverWait is how long one check waits for the npm of an updater that is
+// gone. A longer install is looked at again on the next one.
+const recoverWait = time.Minute
+
+// finishInterrupted finishes an update whose updater went away, and says
+// whether provider is free for a check. The npm it left may still be at work
+// and holds the marker's lock while it is; a second one would break both.
+func (u *Updater) finishInterrupted(provider string, now time.Time) bool {
+	marker := MarkerPath(provider)
+	f, err := os.OpenFile(marker, os.O_RDWR, 0)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	done := func() bool {
+		f.Close() // Windows removes no open file
+		os.Remove(marker)
+		return true
+	}
+	for until := time.Now().Add(recoverWait); ; time.Sleep(250 * time.Millisecond) {
+		if err := filelock.TryExclusive(f); err == nil {
+			break
+		} else if !filelock.Busy(err) || time.Now().After(until) {
+			u.Logf("update %s: an interrupted update has not ended yet: %v", provider, err)
+			return false
+		}
+	}
+	var p pending
+	if err := json.NewDecoder(f).Decode(&p); err != nil || p.Provider != provider || p.Package != Packages[provider] || !filepath.IsAbs(p.Prefix) || !filepath.IsAbs(p.Bin) {
+		u.Logf("update %s: an interrupted update left no usable record; if %s does not start, install it again with npm", provider, provider)
+		return done()
+	}
+	if _, err := os.Stat(p.Prefix); os.IsNotExist(err) {
+		u.Logf("update %s: %s, where an update was interrupted, is gone", provider, p.Prefix)
+		return done()
+	}
+	if v := installedVersion(p.pkgDir()); v != "" && u.starts(p.Install) == nil {
+		detail := fmt.Sprintf("%s %s -> %s was interrupted; %s is installed and starts", provider, p.Version, p.To, v)
+		u.Logf("update %s", detail)
+		u.Event(provider, detail)
+		return done()
+	}
+	u.Logf("update %s: %s -> %s was interrupted and left it unusable; installing it again", provider, p.Version, p.To)
+	f.Close()              // update takes the marker again
+	u.last[provider] = now // the repair stands in for this interval's check
+	u.update(p, " after an interrupted update")
+	return false
+}
+
+// update installs p.To and puts p.Version back when it does not start. why is
+// added to what is recorded. The marker stays when npm fails and leaves no CLI
+// that starts, as without a network, and the next Tick tries again.
+func (u *Updater) update(p pending, why string) string {
+	in, latest := p.Install, p.To
 	marker := MarkerPath(in.Provider)
 	os.MkdirAll(filepath.Dir(marker), 0o700)
-	if err := os.WriteFile(marker, []byte(fmt.Sprintf("%s %s -> %s\n", in.Package, in.Version, latest)), 0o600); err != nil {
+	f, err := os.OpenFile(marker, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
 		u.Logf("update %s: %v", in.Provider, err)
 		return ""
 	}
-	defer os.Remove(marker)
+	defer f.Close()
+	if err = filelock.TryExclusive(f); err == nil {
+		err = p.write(f)
+	}
+	if err != nil {
+		u.Logf("update %s: %v", in.Provider, err)
+		return ""
+	}
+	u.lock = f
+	broken := false
+	defer func() {
+		u.lock = nil
+		if broken {
+			p.Failed = true
+			p.write(f)
+			old := time.Now().Add(-markerStale)
+			os.Chtimes(marker, old, old) // no launch waits for it meanwhile
+			return
+		}
+		f.Close() // Windows removes no open file
+		os.Remove(marker)
+	}()
 
 	if err := u.install(in, latest); err != nil {
-		detail := fmt.Sprintf("%s %s -> %s failed (%v); putting %s back", in.Provider, in.Version, latest, err, in.Version)
+		detail := fmt.Sprintf("%s %s -> %s failed%s (%v); putting %s back", in.Provider, in.Version, latest, why, err, in.Version)
 		if rerr := u.install(in, in.Version); rerr != nil {
-			detail += fmt.Sprintf(", and that failed too (%v): fix it by hand", rerr)
+			detail += fmt.Sprintf(", and that failed too (%v)", rerr)
+			if u.starts(in) != nil {
+				broken = errors.Is(rerr, errNPM)
+				if broken {
+					detail += "; aiq tries again after its next poll"
+				} else {
+					detail += ": fix it by hand"
+				}
+			}
 		}
 		u.Logf("update %s", detail)
-		u.Event(in.Provider, detail)
+		if !p.Failed || !broken {
+			u.Event(in.Provider, detail)
+		}
 		return detail
 	}
-	detail := fmt.Sprintf("%s %s -> %s", in.Provider, in.Version, latest)
+	detail := fmt.Sprintf("%s %s -> %s%s", in.Provider, in.Version, latest, why)
 	u.Logf("update %s", detail)
 	u.Event(in.Provider, detail)
 	return detail
 }
 
+// clearSetAside removes the copy of the package that a killed npm left. npm
+// renames the old package to .<name>-<hash> beside it before it installs, and
+// npm 10.9 and 11.4, for two, fail when that directory exists.
+func (in Install) clearSetAside() {
+	scope, name := filepath.Split(in.pkgDir())
+	left := regexp.MustCompile(`^\.` + regexp.QuoteMeta(name) + `-[A-Za-z0-9]{1,8}$`)
+	entries, _ := os.ReadDir(scope)
+	for _, e := range entries {
+		if e.IsDir() && left.MatchString(e.Name()) {
+			os.RemoveAll(filepath.Join(scope, e.Name()))
+		}
+	}
+}
+
+// errNPM is an install that npm itself failed, so another try may work.
+var errNPM = errors.New("npm install")
+
 // install puts version in place and checks that it starts.
 func (u *Updater) install(in Install, version string) error {
+	in.clearSetAside()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	// --prefix pins the target: npm's own idea of its global prefix can be
 	// another node's (a symlinked npm, an npmrc), and the update must land
 	// in the package the launches run.
 	if out, err := u.run(ctx, in.env(), in.npm(), "install", "-g", "--prefix", in.Prefix, in.Package+"@"+version); err != nil {
-		return fmt.Errorf("npm install: %v: %s", err, lastLine(out))
+		return fmt.Errorf("%w: %v: %s", errNPM, err, lastLine(out))
 	}
 	if got := installedVersion(in.pkgDir()); got != version {
 		return fmt.Errorf("npm left %q installed", got)
 	}
-	vctx, vcancel := context.WithTimeout(context.Background(), time.Minute)
-	defer vcancel()
-	if out, err := u.run(vctx, in.env(), in.Bin, "--version"); err != nil {
+	return u.starts(in)
+}
+
+func (u *Updater) starts(in Install) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if out, err := u.run(ctx, in.env(), in.Bin, "--version"); err != nil {
 		return fmt.Errorf("%s --version: %v: %s", in.Provider, err, lastLine(out))
 	}
 	return nil
@@ -246,7 +399,7 @@ func (u *Updater) run(ctx context.Context, env []string, name string, args ...st
 	if u.Run != nil {
 		return u.Run(ctx, env, name, args...)
 	}
-	return execRunner(ctx, env, name, args...)
+	return execRunner(ctx, u.lock, env, name, args...)
 }
 
 // npm is the installation's own npm, so the update lands where the

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orlenko/aiq/internal/filelock"
 )
 
 var old = time.Now().Add(-time.Minute)
@@ -254,11 +256,44 @@ func TestSyncGivesUpWhenTheLockIsHeld(t *testing.T) {
 	defer f.Close()
 
 	start := time.Now()
-	err = flockWait(f, 300*time.Millisecond)
+	err = filelock.WaitExclusive(f, 300*time.Millisecond)
 	if err == nil {
-		t.Fatal("flockWait took a lock that was already held")
+		t.Fatal("WaitExclusive took a lock that was already held")
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("flockWait blocked for %s; it must give up at the deadline", elapsed)
+		t.Fatalf("WaitExclusive blocked for %s; it must give up at the deadline", elapsed)
+	}
+}
+
+// A user may keep the real settings file as a symlink into their dotfiles.
+// It is refused, not moved, and the backups that are there stay: they used
+// to shift out one per launch.
+func TestSyncKeepsBackupsOfASymlinkedFile(t *testing.T) {
+	real, over := setup(t)
+	target := filepath.Join(t.TempDir(), "settings.json")
+	write(t, target, "dotfiles", old.Add(-time.Hour))
+	path := filepath.Join(real, "settings.json")
+	os.Remove(path)
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for i, name := range []string{".aiq-bak", ".aiq-bak.1", ".aiq-bak.2", ".aiq-bak.3"} {
+		want[path+name] = string(rune('a' + i))
+		write(t, path+name, want[path+name], old)
+	}
+	write(t, filepath.Join(over, "settings.json"), "newer", old)
+	for i := 0; i < 2; i++ {
+		if _, err := Sync(Spec{Real: real, Overlay: over}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range want {
+		if got, _ := os.ReadFile(name); string(got) != data {
+			t.Errorf("%s holds %q, want %q", filepath.Base(name), got, data)
+		}
+	}
+	if got, _ := os.ReadFile(target); string(got) != "dotfiles" {
+		t.Errorf("the dotfiles copy holds %q", got)
 	}
 }

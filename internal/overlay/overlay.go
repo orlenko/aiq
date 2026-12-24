@@ -262,19 +262,21 @@ func adoptNewer(overlayPath, realPath string) error {
 // rotateBackup moves src to <real>.aiq-bak, shifting older backups to
 // .aiq-bak.1 .. .aiq-bak.3. Nothing is ever unlinked outright.
 func rotateBackup(src, realPath string) error {
+	// Checked before anything shifts: a refusal on every launch would push
+	// the backups out one by one.
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; refusing to rotate it", src)
+	}
 	base := realPath + ".aiq-bak"
 	os.Remove(base + ".3")
 	for i := 2; i >= 1; i-- {
 		os.Rename(fmt.Sprintf("%s.%d", base, i), fmt.Sprintf("%s.%d", base, i+1))
 	}
 	os.Rename(base, base+".1")
-	info, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink now; refusing to rotate it", src)
-	}
 	return os.Rename(src, base)
 }
 
@@ -337,24 +339,6 @@ func mergeDir(src, dst string, now time.Time) error {
 // this is a stuck holder, and saying so beats waiting out the session.
 const lockWait = 30 * time.Second
 
-// flockWait takes an exclusive flock, giving up after wait.
-func flockWait(f *os.File, wait time.Duration) error {
-	deadline := time.Now().Add(wait)
-	for {
-		err := filelock.TryExclusive(f)
-		if err == nil {
-			return nil
-		}
-		if !filelock.Busy(err) {
-			return err
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("held by another aiq process for over %s", wait)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 // lock takes an exclusive flock for the overlay so two launches of the same
 // account cannot adopt the same file at once.
 func lock(s Spec) (func(), error) {
@@ -377,7 +361,7 @@ func lock(s Spec) (func(), error) {
 	// behind whatever held the lock, with nothing on screen yet: the caller
 	// prints "using <account>" only after Sync returns, so the session looked
 	// like a blank pane rather than a failure.
-	if err := flockWait(f, lockWait); err != nil {
+	if err := filelock.WaitExclusive(f, lockWait); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("overlay lock %s: %w", f.Name(), err)
 	}

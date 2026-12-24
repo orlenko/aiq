@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel, InputState, Popover, ScrollHandle, VirtualListScrollHandle, v_virtual_list, Scrollbar, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { exec, hc, machines, panes, focused, run, checking, nextCommand } from "herdr";
 import { Bridge, matchesTarget, utf8Bytes } from "./protocol.js";
-import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, matchRank, sortSessions, sessionDivider, sameWindow, clockTime, batchScope, batchSummary } from "./state.js";
+import { Selection, machineKey, sessionKey, rowKey, groups, localTime, errorText, mergeSessionRows, terminalText, omissionNotice, quotaCountdown, quotaResetGrant, quotaMismatch, quotaDuplicateIdentities, quotaRenewals, collapseChains, matchRank, matchOrder, sortSessions, sessionDivider, sameWindow, clockTime, batchScope, batchSummary } from "./state.js";
 import { appearances, createUI, loadAppearance, saveAppearance, makeProse } from "./ui.js";
 
 // Each card has four 20px lines, three 4px gaps, 24px of padding and a border.
@@ -573,14 +573,14 @@ export default class AIQ extends View {
         }):this.ui.button("search-sessions","Search messages · "+(this.machine==="all"?"All machines":this.machine||"Here"),(_e,cx)=>this.searchSessions(cx),false,!q),
         ...(this.scan?[this.ui.button("clear-search","Clear",(_e,cx)=>{this.scan=null;this.sessionFilter.set_value("");this.tableSelected=null;cx.notify();})]:[]),
         ...[["hasAsks","Has asks"],["liveOnly","Live only"],["workers","Include workers"],["splitChains","Each session"]].map(([key,text])=>this.ui.button("filter-"+key,text,(_e,cx)=>{this[key]=!this[key];this.tablePage=0;cx.notify();},this[key])),
-        this.ui.label(this.scan?`${rows.length} matches shown${rows.some(matchRank)&&!rows.every(matchRank)?" · exact phrases first":""}`:`${rows.length} loaded rows`,true),div().flex_1(),
+        this.ui.label(this.scan?[`${rows.length} matches shown`,matchOrder(rows)].filter(Boolean).join(" · "):`${rows.length} loaded rows`,true),div().flex_1(),
         ...this.sourceList().filter(s=>!this.scan&&s.sessions?.value?.data.window.cursor).map(s=>this.ui.button("older-"+machineKey(s.machine),"Older · "+(s.machine??"Here"),(_e,cx)=>this.load(s,"sessions",cx,{before:s.sessions.value.data.window.cursor},true),false,s.sessions.loading))
       ]),
       h_flex().gap(8).items_center().children([
         this.ui.button("read-selected","Read conversation",(_e,cx)=>this.readSession(selected,cx),false,!selected?.id),
         this.ui.button("asks-selected","Review asks",(_e,cx)=>this.showSessionAsks(selected,cx),false,!selected?.pending_asks_known||selected.pending_asks<1),
         this.ui.button("terminal-selected","Go to terminal",(_e,cx)=>this.focusTerminal(selected,cx),false,this.busy||(!selected?.id&&!selected?.lease_id)||!["live","open"].includes(selected.live)&&!selected.terminal),
-        this.ui.label(selected?.match?"Opens at matching message":q&&!this.scan&&!rows.length?"Press Enter to search message history":"Select a row · double-click to read",true)
+        this.ui.label(selected?.match?(matchRank(selected)===2?"Opens at an approximate match":"Opens at matching message"):q&&!this.scan&&!rows.length?"Press Enter to search message history":"Select a row · double-click to read",true)
       ]),
       ...(selected?.match?[this.ui.label(selected.match.excerpt).min_w(0)]:[]),
       div().id("sessions-table-scroll").min_h(0).flex_1().child(
@@ -598,7 +598,7 @@ export default class AIQ extends View {
             if(key==="terminal")value=r.terminal?"Linked":"—";
             const child=key==="name"&&r.match?v_flex().min_w(0).gap(3).children([
               this.ui.label(value).truncate(),
-              this.ui.label(r.match.excerpt,true).truncate().tooltip(r.match.excerpt)
+              this.ui.label((matchRank(r)===2?"Approximate · ":"")+r.match.excerpt,true).truncate().tooltip(r.match.excerpt)
             ]):this.ui.label(value).truncate();
             return TableCell.new("cell-"+i+"-"+j,j+1).w(widths[j]).min_w(0).flex_shrink_0().p(6).border_b(1).border_color(this.ui.colors().border).child(child);
           })))).h(Math.max(1,this.gridHeight)).w_full().track_scroll(this.gridScroll).on_item_click((key,cx)=>{
