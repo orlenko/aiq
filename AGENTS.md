@@ -57,7 +57,7 @@ stores unless the owner allows it.
 
 **Tests.** While working, run `go test` on the touched packages, and
 `python3 -m unittest discover -s tests` when the change touches `install-or-update.sh`
-or `tests/`; CI does not run that one. Packages using `testenv.Main` set up their own
+or `tests/`; CI runs both. Packages using `testenv.Main` set up their own
 temporary homes, aiq data and tmux socket when you run `go test`. The full suite is CI on the final head: gofmt,
 `go vet`, the Windows build, and `go test ./...` on Ubuntu and macOS. Run `-race` and the
 existing fuzz targets only for B changes in concurrent, redaction or parsing code.
@@ -93,6 +93,13 @@ or `.github/workflows/` is reviewed under the rules on its base commit.
 - 2026-11-14 (owner, direct Codex chat): add `internal/navclient/*` to the navigator
   group and retain the automated `aiq long` takeover smoke using invented accounts
   and a fake provider. Real provider login and login-keychain checks remain owner-run.
+- 2026-12-21 (owner, direct Codex chat): for PR #220 only, fix the remaining
+  handoff issues and allow one additional focused fix review. This exception
+  ends after that review.
+- 2026-12-21 (owner, direct Codex chat): for PR #220, use the next turn for
+  idle tmux handoffs and retain automatic idle handoffs in native Herdr.
+  One focused review of this change is authorized. The exception ends
+  after that review.
 
 ## Review guidelines
 
