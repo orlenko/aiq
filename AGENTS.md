@@ -22,31 +22,16 @@ rules, and how to run checks safely. Read it before changing code.
 aiq follows the shared [review and test process v0.3](https://github.com/orlenko/software-quality/blob/main/docs/process.md).
 This section is aiq's part of it.
 
-**Sensitive paths (tier B).** Until a tier script exists, match the changed files, test
-files excluded, against this list. `*` means every file in that folder.
+**Sensitive paths (tier B)** are in [`.github/tiers.txt`](.github/tiers.txt). The
+`pr-record` check matches the changed files against it and reads the record from the
+pull request's description, in the form the shared process gives.
 
-- Credentials and identity: `internal/provider/claude/` `credential.go`, `login.go`,
-  `usage.go`, `claude.go`; `internal/provider/codex/` `codex.go`, `usage.go`;
-  `internal/provider/agy/agy.go`; `internal/pool/poll.go`; `cmd/aiq/account.go`;
-  `cmd/aiq/doctor.go`; `internal/fsutil/*`.
-- Agent homes, shims and installs: `internal/overlay/*`; `cmd/aiq/launcher.go`;
-  `cmd/aiq/launch.go`; `cmd/aiq/shim.go`; `internal/binpath/*`; `internal/quota/*`;
-  `internal/cliupdate/*`; `internal/daemon/service.go`; `cmd/aiq/asks_service.go`;
-  `install-or-update.sh`.
-- Listeners and text leaving the machine: `internal/daemon/daemon.go`;
-  `internal/daemon/conncap.go`; `internal/asks/client.go`; `internal/asks/watch.go`.
-- Redaction and handoff notes: `internal/redact/*`; `internal/longrun/notes.go`;
-  `internal/longrun/rebuild.go`.
-- Process and pane control: `internal/tmux/*`; `internal/herdr/*`;
-  `internal/terminal/*`; `internal/proc/*`; `internal/longrun/longrun.go`;
-  `internal/provider/codex/appserver.go`.
-- Navigator, off by default (`[ui] navigator`) or not mounted: `internal/daemon/`
-  `navigator.go`, `navgate.go`, `owneronly_*.go`, `nav_auth_http.go`,
-  `nav_lifecycle.go`; `internal/navauth/*`; `internal/navtoken/*`;
-  `internal/navclient/*`. A change confined to these and unlisted files is C unless some
-  of it can run with the navigator off; the author names the flag, and the round-1
-  reviewer answers the shared off-by-default question. Asks and Herdr are opt-in but
-  shipped, so they count as running code.
+The navigator is off by default (`[ui] navigator`) or not mounted, so its files are not in
+the list: `internal/daemon/` `navigator.go`, `navgate.go`, `owneronly_*.go`,
+`nav_auth_http.go`, `nav_lifecycle.go`; `internal/navauth/*`; `internal/navtoken/*`;
+`internal/navclient/*`. A change to them is B when any of it can run with the navigator
+off; the author names the flag, and the round-1 reviewer answers the shared off-by-default
+question. Asks and Herdr are opt-in but shipped, so they count as running code.
 
 **Triggers.** A change is also B when it (1) parses or classifies free-form agent, user
 or provider-CLI text into records the person relies on; (2) stores or matches a setting
@@ -72,7 +57,7 @@ stores unless the owner allows it.
 
 **Tests.** While working, run `go test` on the touched packages, and
 `python3 -m unittest discover -s tests` when the change touches `install-or-update.sh`
-or `tests/`; CI does not run that one. Packages using `testenv.Main` set up their own
+or `tests/`; CI runs both. Packages using `testenv.Main` set up their own
 temporary homes, aiq data and tmux socket when you run `go test`. The full suite is CI on the final head: gofmt,
 `go vet`, the Windows build, and `go test ./...` on Ubuntu and macOS. Run `-race` and the
 existing fuzz targets only for B changes in concurrent, redaction or parsing code.

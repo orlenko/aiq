@@ -1,0 +1,27 @@
+# Sensitive paths, read by the review-record check on every pull request
+# (https://github.com/orlenko/software-quality/blob/main/docs/process.md#checks).
+# B <glob>                a change to these files is tier B
+# skip <glob>             never raises a change to B
+# release <glob> <regex>  version-only when every changed line matches the regex
+# reviewer <name>         a name the record's `Reviewed:` lines may use
+# `*` stays in one folder, `**` crosses folders. An entry that matches no file fails the check.
+
+ships-on-merge
+reviewer codex
+reviewer astra
+reviewer hostile-eyes
+
+skip **/*_test.go
+B internal/provider/claude/{credential,login,usage,claude,token}.go
+B internal/provider/codex/{codex,usage}.go
+B internal/provider/agy/{agy,usage}.go
+B internal/pool/{poll,pool}.go
+B cmd/aiq/{account,doctor,launcher,launch,shim,asks_service,run,hooks,long,long_herdr}.go
+B internal/{fsutil,overlay,binpath,quota,cliupdate,redact,tmux,herdr,terminal,proc}/**
+B internal/daemon/{service,daemon,conncap}.go
+B install-or-update.sh
+B internal/asks/{client,watch}.go
+B internal/longrun/{notes,rebuild,longrun,switch,adopt}.go
+B internal/state/state.go
+B internal/provider/codex/appserver.go
+release internal/version/version.go ^\s*(const|var)?\s*[Vv]ersion\s*=\s*"[0-9.]+"\s*$
