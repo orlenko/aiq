@@ -160,6 +160,11 @@ func TestNativeDefaultCoreContextStartsAttachesAndStops(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	start := exec.CommandContext(ctx, hc, "server", "start", "--json")
+	start.Env = isolatedEnv
+	if out, err := start.CombinedOutput(); err != nil {
+		t.Fatalf("private default start: %v %s", err, out)
+	}
 	cmd := exec.CommandContext(ctx, hc, "run", "--bg", "--json", "--no-parent", "--cwd", root, "--", os.Args[0], "-test.run=^TestHerdrFixture$", "--", "runner-default")
 	cmd.Env = isolatedEnv
 	cmd.WaitDelay = time.Second

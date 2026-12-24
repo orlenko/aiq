@@ -5,23 +5,78 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
+      # Without tmux the takeover tests skip.
+      - name: install tmux
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -qy tmux; else brew install -q tmux; fi
+          tmux -V
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: vet
         run: go vet ./...
+      - name: build with the oldest Go that go.mod allows
+        if: matrix.os == 'ubuntu-latest'
+        run: GOTOOLCHAIN="go$(go list -m -f '{{.GoVersion}}')" go build ./...
       - name: build and vet for Windows
         if: matrix.os == 'ubuntu-latest'
         run: GOOS=windows GOARCH=amd64 go build ./... && GOOS=windows GOARCH=amd64 go vet ./...
+      # gotestsum ends its output with every skipped test and the reason.
       - name: test
-        run: go test ./...
+        run: go run gotest.tools/gotestsum@v1.13.0 --format pkgname -- ./...
+      - name: tmux takeover
+        if: ${{ !cancelled() }}
+        run: go test -tags takeoversmoke -run '^TestNamedTmuxTakeover$' -count=1 -v ./cmd/aiq
+      - name: installer
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -v -s tests
+
+  # The tests that need a real Herdr core. A job of its own, so that a failed
+  # download does not hide the other results.
+  herdr:
+    name: herdr (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+          - os: macos-latest
+            target: macos-aarch64
+            sha256: 42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09
+    runs-on: ${{ matrix.os }}
+    env:
+      HC_VERSION: 0.1.23
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      # The sums are the ones in releases.herdr.dev/core/<version>/manifest.json.
+      - name: install hc
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o hc.tar.gz "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-${{ matrix.target }}.tar.gz"
+          echo "${{ matrix.sha256 }}  hc.tar.gz" | shasum -a 256 -c
+          mkdir hc && tar -xzf hc.tar.gz -C hc && ln -s herdr-core hc/hc
+          hc/hc --version
+          echo "$RUNNER_TEMP/hc" >> "$GITHUB_PATH"
+      - name: test
+        run: go run gotest.tools/gotestsum@v1.13.0 --format pkgname -- -count=1 ./internal/herdr ./cmd/aiq

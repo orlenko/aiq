@@ -101,6 +101,7 @@ func TestLongAutoSelectsNativeInPrivateCore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			startFixtureCore(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			cmd := fixtureHC(ctx, "run", "--bg", "--json", "--no-parent", "--cwd", root, "--", bin, "long", "auto")

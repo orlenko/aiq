@@ -57,7 +57,8 @@ func namedTmuxTakeover(t *testing.T, resume, consent bool) {
 		}
 		write(filepath.Join(binDir, name), "#!/bin/sh\nexit "+code+"\n", 0700)
 	}
-	t.Setenv("PATH", binDir+":/usr/bin:/bin")
+	// aiq names this Mac with ioreg, which is in /usr/sbin.
+	t.Setenv("PATH", binDir+":/usr/bin:/bin:/usr/sbin")
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("AIQ_CONFIG", filepath.Join(root, "config.toml"))
 	t.Setenv("AIQ_DATA_DIR", t.TempDir())

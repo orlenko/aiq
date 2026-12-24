@@ -134,7 +134,7 @@ done
 	}
 	args := []string{"long", "--backend", backend, "codex", "--account", "one", "--model-tier", "1"}
 	if backend == "herdr" {
-		run("hc", "server", "start", "--json")
+		startFixtureCore(t)
 		defer stopFixtureCore(t)
 		run("hc", append([]string{"run", "--bg", "--json", "--no-parent", "--cwd", root, "--", bin}, args...)...)
 	} else {
