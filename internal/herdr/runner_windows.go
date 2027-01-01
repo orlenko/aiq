@@ -107,8 +107,7 @@ func Run(o Options) (int, error) {
 		return 1, err
 	}
 	s.haveOut = windows.GetConsoleMode(s.out, &s.outMode) == nil
-	signal.Ignore(os.Interrupt)
-	defer signal.Reset(os.Interrupt)
+	defer proc.IgnoreInterrupt()()
 	defer s.restore()
 	if err := save(s.r); err != nil {
 		return 1, err

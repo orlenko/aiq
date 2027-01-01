@@ -170,7 +170,9 @@ func launcherRemove(name string) error {
 		return err
 	}
 	shim := paths.ShimPath(name)
-	os.Remove(shim)
+	if err := removeShim(shim); err != nil {
+		return fmt.Errorf("launcher %q is removed, but its shim is not: %w", name, err)
+	}
 	fmt.Printf("removed launcher %q and its shim %s\n", name, shim)
 	return nil
 }

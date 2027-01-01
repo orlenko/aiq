@@ -25,7 +25,13 @@ func TestRestrictToOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	me := user.User.Sid.String()
+	// An access list read back as text names some accounts by two letters: LA for the
+	// built-in Administrator. Take the name from a list written for this user.
+	mine, err := windows.SecurityDescriptorFromString("D:(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := strings.TrimSuffix(strings.TrimPrefix(mine.String(), "D:(A;;FA;;;"), ")")
 	check := func(path string, wantProtected bool) {
 		t.Helper()
 		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)

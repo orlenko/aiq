@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -23,8 +22,8 @@ import (
 // that holds its lease. The job allows breakaway, so a program that asks to outlive
 // its parent (CREATE_BREAKAWAY_FROM_JOB) still can.
 //
-// Ctrl+C and Ctrl+Break reach every process on the console. aiq ignores Ctrl+C while
-// the child runs and leaves it to the child, as the parent of a foreground Unix process
+// Ctrl+C and Ctrl+Break reach every process on the console. aiq takes no notice of
+// them while the child runs and leaves them to the child, as the parent of a foreground Unix process
 // does. Closing the console still ends aiq, and with it the job.
 //
 // Between the child's start and its assignment to the job there is a short window in
@@ -41,9 +40,9 @@ func Exec(path string, argv, env []string) error {
 	if err != nil {
 		return fmt.Errorf("starting %s: %w", path, err)
 	}
-	signal.Ignore(os.Interrupt)
+	restore := IgnoreInterrupt()
 	if err := cmd.Start(); err != nil {
-		signal.Reset(os.Interrupt)
+		restore()
 		windows.CloseHandle(job)
 		return err
 	}
@@ -51,7 +50,7 @@ func Exec(path string, argv, env []string) error {
 		// Without the job the CLI could outlive aiq; stop it rather than run it loose.
 		cmd.Process.Kill()
 		cmd.Wait()
-		signal.Reset(os.Interrupt)
+		restore()
 		windows.CloseHandle(job)
 		return fmt.Errorf("starting %s: %w", path, err)
 	}

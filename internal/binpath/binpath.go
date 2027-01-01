@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +28,7 @@ var goos = runtime.GOOS
 // config file) is used unless it is excluded; otherwise PATH is walked from
 // the entry after skipDir (from the start when skipDir is not on PATH),
 // skipping skipDir, aiq itself, aiq's shim scripts and every path in exclude.
+// On Windows the entries before skipDir are tried last.
 func Resolve(name, configured, skipDir string, exclude []string) (string, error) {
 	excluded := map[string]bool{}
 	for _, e := range exclude {
@@ -45,7 +47,14 @@ func Resolve(name, configured, skipDir string, exclude []string) (string, error)
 	if skipReal != "" {
 		for i, dir := range dirs {
 			if dir != "" && canon(dir) == skipReal {
+				before := dirs[:i]
 				dirs = dirs[i+1:]
+				if goos == "windows" {
+					// Windows puts the machine's PATH before the user's, where the shims
+					// are, so a CLI installed for the whole machine always comes before
+					// them. It is the last choice rather than not found.
+					dirs = append(slices.Clone(dirs), before...)
+				}
 				break
 			}
 		}

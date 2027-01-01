@@ -27,8 +27,7 @@ func RunInteractive(cmd *exec.Cmd) (int, error) {
 // Wait starts cmd and waits for it, forwarding SIGTERM/SIGHUP and leaving
 // SIGINT/SIGQUIT to the terminal. Returns the child's exit code.
 func Wait(cmd *exec.Cmd) (int, error) {
-	signal.Ignore(os.Interrupt, syscall.SIGQUIT)
-	defer signal.Reset(os.Interrupt, syscall.SIGQUIT)
+	defer IgnoreInterrupt()()
 
 	fwd := make(chan os.Signal, 4)
 	signal.Notify(fwd, syscall.SIGTERM, syscall.SIGHUP)
