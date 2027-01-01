@@ -133,6 +133,16 @@ func installExeShims(cfg *config.Config) error {
 	return nil
 }
 
+// removeShim deletes the shim at path, if there is one. Only Windows refuses to delete a
+// shim that is running.
+func removeShim(path string) error {
+	if goos == "windows" {
+		return removeExeShim(path)
+	}
+	os.Remove(path)
+	return nil
+}
+
 // removeExeShim deletes a shim. Windows will not delete a program that is running, so one
 // in use is moved aside, where removeStaleShims deletes it later.
 func removeExeShim(path string) error {

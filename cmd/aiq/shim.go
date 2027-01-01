@@ -179,7 +179,9 @@ func cmdShim(args []string) error {
 		return nil
 	case "uninstall":
 		for _, name := range config.Providers {
-			os.Remove(paths.ShimPath(name))
+			if err := removeShim(paths.ShimPath(name)); err != nil {
+				return fmt.Errorf("remove %s shim: %w", name, err)
+			}
 		}
 		os.Remove(filepath.Join(dir, shimOwnerFile)) // Windows: the aiq.exe the shims named
 		fmt.Printf("shims removed from %s (drop the PATH line from your shell rc)\n", dir)

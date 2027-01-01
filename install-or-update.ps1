@@ -90,6 +90,9 @@ $rest = @($entries | Where-Object {
 $newPath = (@($lead) + $rest) -join ';'
 if ($newPath -ne $raw) {
     $key.SetValue('Path', $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    # The registry write alone tells no one. Removing a user variable that is not there
+    # changes nothing and makes .NET announce the change, so new terminals read it.
+    [Environment]::SetEnvironmentVariable('AIQ_PATH_CHANGED', $null, 'User')
     Write-Host "Put $shimsDir and $installDir first on your user PATH; new terminals pick it up."
 }
 $key.Close()

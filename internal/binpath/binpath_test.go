@@ -43,6 +43,32 @@ func TestResolveStartsAfterShimDir(t *testing.T) {
 	}
 }
 
+// Windows puts the machine's PATH before the user's, where the shims are, so a CLI
+// installed for the whole machine comes before them. It is found there, after any CLI that
+// follows the shims.
+func TestResolveFindsAMachineWideCLIOnWindows(t *testing.T) {
+	old := goos
+	goos = "windows"
+	t.Cleanup(func() { goos = old })
+	t.Setenv("PATHEXT", ".EXE;.CMD")
+	root := t.TempDir()
+	machineDir := filepath.Join(root, "machine")
+	shimDir := filepath.Join(root, "shims")
+	userDir := filepath.Join(root, "user")
+	machine := writeExec(t, machineDir, "codex", "@echo machine\n")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", strings.Join([]string{machineDir, shimDir, userDir}, string(os.PathListSeparator)))
+	if got, err := Resolve("codex", "", shimDir, nil); err != nil || got != machine {
+		t.Fatalf("only on the machine's PATH: got %s, %v, want %s", got, err, machine)
+	}
+	user := writeExec(t, userDir, "codex", "@echo user\n")
+	if got, err := Resolve("codex", "", shimDir, nil); err != nil || got != user {
+		t.Fatalf("on both: got %s, %v, want %s", got, err, user)
+	}
+}
+
 // A wrapper after the shims is the next hop; once excluded by the chain the
 // real CLI follows.
 func TestResolveWrapperAfterShimDir(t *testing.T) {
