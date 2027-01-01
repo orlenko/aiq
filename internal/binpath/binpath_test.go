@@ -181,7 +181,12 @@ func TestWithDirFirstUnburiesTheShims(t *testing.T) {
 
 	buried := strings.Join([]string{realDir, shimDir}, sep)
 	t.Setenv("PATH", buried)
-	if _, err := Resolve("codex", "", shimDir, nil); err == nil {
+	got, err := Resolve("codex", "", shimDir, nil)
+	if goos == "windows" { // entries before the shims are the last choice there
+		if err != nil || got != real {
+			t.Fatalf("buried shims: got %s, %v, want %s", got, err, real)
+		}
+	} else if err == nil {
 		t.Fatal("nothing follows the shims, so resolution must fail")
 	}
 
@@ -190,7 +195,7 @@ func TestWithDirFirstUnburiesTheShims(t *testing.T) {
 		t.Fatalf("got %q, want %q", fixed, want)
 	}
 	t.Setenv("PATH", fixed)
-	got, err := Resolve("codex", "", shimDir, nil)
+	got, err = Resolve("codex", "", shimDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
