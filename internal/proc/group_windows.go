@@ -18,11 +18,10 @@ func TermGroup(cmd *exec.Cmd) error { return KillGroup(cmd) }
 
 // KillGroup ends cmd itself, through the handle Go holds for it, so it can never reach
 // another process that reused the PID; after cmd has exited it returns an error and does
-// nothing. Processes cmd started are not reached: on Windows nothing that calls this runs
-// yet (agy's poll starts aiq __launch, which refuses before agy starts). A job object that
-// holds the whole tree comes with running providers on Windows.
+// nothing. What calls this runs a provider through `aiq __launch`, which holds the CLI in
+// a job object that ends with it (see Exec), so ending cmd ends the CLI's tree too.
 func KillGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
 
-// GroupAlive is false on Windows: KillGroup reaches only cmd itself, so there is no group
-// left to wait for once it has exited.
+// GroupAlive is false on Windows: once cmd has exited, its job has ended what it held, so
+// there is no group left to wait for.
 func GroupAlive(cmd *exec.Cmd) bool { return false }

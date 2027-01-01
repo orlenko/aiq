@@ -882,17 +882,16 @@ func (b *browser) draw(out *os.File) {
 
 // run shows the browser until the user quits or picks a session.
 func (b *browser) run() (*transcript.Session, error) {
-	if goos == "windows" {
-		return nil, errWindowsScreen
-	}
 	in, out := os.Stdin, os.Stdout
 	old, err := term.MakeRaw(int(in.Fd()))
 	if err != nil {
 		return nil, err
 	}
+	restoreOut := screenOutput(out)
 	out.WriteString(asksTerminalEnter)
 	restore := func() {
 		out.WriteString("\x1b[?2004l\x1b[?25h\x1b[?1049l")
+		restoreOut()
 		term.Restore(int(in.Fd()), old)
 	}
 	defer restore()

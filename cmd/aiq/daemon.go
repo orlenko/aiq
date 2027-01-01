@@ -176,3 +176,20 @@ func cmdDaemon(args []string) error {
 	}
 	return fmt.Errorf("unknown daemon subcommand %q", args[0])
 }
+
+// cmdService is `aiq __service <label> <env file> <log> <pid file> -- args...`, what a
+// Windows service task runs (see daemon.RunService). The label only names the service
+// in a process listing.
+func cmdService(args []string) error {
+	if goos != "windows" {
+		return fmt.Errorf("aiq __service runs Windows service tasks only")
+	}
+	if len(args) < 5 || args[4] != "--" || len(args) == 5 {
+		return fmt.Errorf("usage: aiq __service <label> <env file> <log> <pid file> -- args...")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return daemon.RunService(args[1], args[2], args[3], self, args[5:])
+}

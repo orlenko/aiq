@@ -636,17 +636,16 @@ func (m *menu) draw(out *os.File) {
 
 // run shows the menu and returns the aiq arguments to run, or nil to quit.
 func (m *menu) run(sessions <-chan *menuSessions) ([]string, error) {
-	if goos == "windows" {
-		return nil, errWindowsScreen
-	}
 	in, out := os.Stdin, os.Stdout
 	old, err := term.MakeRaw(int(in.Fd()))
 	if err != nil {
 		return nil, err
 	}
+	restoreOut := screenOutput(out)
 	out.WriteString("\x1b[?1049h\x1b[?25l")
 	defer func() {
 		out.WriteString("\x1b[?25h\x1b[?1049l")
+		restoreOut()
 		term.Restore(int(in.Fd()), old)
 	}()
 	winch, stopWinch := watchResize()

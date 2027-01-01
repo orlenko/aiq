@@ -5,55 +5,48 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 )
 
 // goos is the system aiq runs on. Tests set it to check the Windows gate from any system.
 var goos = runtime.GOOS
 
-// windowsReadOnly is what aiq offers on Windows for now: commands that read and print. They
-// start no provider, take no raw screen, and write nothing outside aiq's own data and config
-// folders (opening the database may create it there). Each entry is a command and, where
-// only some of its forms qualify, the subcommand.
+// windowsRefused is what aiq does not offer on Windows yet. Everything else runs there:
+// the account commands, routed launches through the shims and `aiq run`, polls, status,
+// the daemon (as a scheduled task), doctor, the start menu, the resume browser and long
+// sessions in a Herdr terminal. Each entry is a command and, where only some of its forms
+// are refused, those subcommands; nil refuses every form.
 //
-//   - version, help: print only.
-//   - status: reads the database; --refresh polls providers, so it is refused.
-//   - top: status, redrawn; it clears the screen with an escape but takes no raw mode.
-//   - account list, launcher list, asks list: read the database or the config.
-//   - convo: prints a transcript; without /dev/tty it never takes the screen on Windows.
-//   - resume --print: prints sessions; resuming starts a provider.
-//
-// A command listed without subcommands runs on Windows in every form the gate does not
-// refuse by name, so a new flag or subcommand on one of these runs there too: give it a
-// case in windowsGate unless it only reads and prints.
-var windowsReadOnly = map[string][]string{
-	"version": nil, "--version": nil, "-v": nil,
-	"help": nil, "--help": nil, "-h": nil,
-	"status":   nil,
-	"top":      nil,
-	"account":  {"list"},
-	"launcher": {"list"},
-	"asks":     {"list"},
-	"convo":    nil,
-	"resume":   nil,
+//   - __app: the navigator's app bridge, which nothing on Windows has checked.
+//   - asks: the asks screen, its watcher and its service; asks list only reads.
+//   - statusline install: the status line it installs runs aiq's status-line command,
+//     which does nothing on Windows yet (see windowsQuiet), so it would blank the
+//     user's status line.
+//   - ui: the navigator unlock is refused by its own check (errUIPlatform).
+var windowsRefused = map[string][]string{
+	"__app":      nil,
+	"statusline": {"install"},
 }
 
-// windowsQuiet are entry points a provider calls on its own: hooks and status lines. aiq
-// installs none of them on Windows yet, and they promise to exit 0, so there they do
-// nothing and exit 0.
-var windowsQuiet = []string{"claude-hook", "codex-hook", "agy-hook", "claude-statusline", "agy-statusline"}
+// windowsQuiet are the status lines, which a provider calls on its own. aiq installs none
+// on Windows yet, and they promise to exit 0, so there they do nothing and exit 0. The
+// hooks of a long session run on Windows as they do elsewhere.
+var windowsQuiet = []string{"claude-statusline", "agy-statusline"}
 
 // windowsGate decides, before anything else runs, whether args may run on this system. On
-// Windows, a provider entry point is quiet (it does nothing and exits 0), a read-only
-// command runs, and anything else is refused. Elsewhere everything runs.
+// Windows, a status line is quiet (it does nothing and exits 0), a command in
+// windowsRefused and the asks screens are refused, and the rest runs. Elsewhere everything
+// runs.
 func windowsGate(args []string) (quiet bool, err error) {
 	if goos != "windows" {
 		return false, nil
 	}
 	if len(args) == 0 {
-		return false, nil // bare aiq prints the command list on Windows; see main
+		return false, nil // bare aiq opens the start menu; see main
 	}
 	cmd, rest := args[0], args[1:]
-	if cmd == "ui" {
+	switch {
+	case cmd == "ui":
 		o, err := parseUIArgs(rest)
 		if err != nil {
 			return false, err
@@ -62,21 +55,16 @@ func windowsGate(args []string) (quiet bool, err error) {
 			return false, nil
 		}
 		return false, errUIPlatform
-	}
-	if slices.Contains(windowsQuiet, cmd) {
+	case slices.Contains(windowsQuiet, cmd):
 		return true, nil
+	case cmd == "asks" && (len(rest) == 0 || rest[0] != "list"):
+		return false, errWindowsCommand(args)
 	}
-	subs, ok := windowsReadOnly[cmd]
-	switch {
-	case !ok:
-	case cmd == "status" && slices.Contains(rest, "--refresh"):
-	case cmd == "resume" && !resumePrintsOnly(rest):
-	case subs == nil:
-		return false, nil
-	case len(rest) > 0 && slices.Contains(subs, rest[0]):
-		return false, nil
+	subs, refused := windowsRefused[cmd]
+	if refused && (subs == nil || len(rest) > 0 && slices.Contains(subs, rest[0])) {
+		return false, errWindowsCommand(args)
 	}
-	return false, errWindowsCommand(args)
+	return false, nil
 }
 
 func errWindowsCommand(args []string) error {
@@ -84,15 +72,23 @@ func errWindowsCommand(args []string) error {
 	if len(args) > 1 {
 		what += " " + args[1]
 	}
-	return fmt.Errorf("aiq %s is not supported on Windows yet. On Windows aiq offers only: version, help, status (without --refresh), top, account list, launcher list, asks list, convo, and resume --print", what)
+	return fmt.Errorf("aiq %s is not supported on Windows yet. Not on Windows yet: the asks screens (asks list works), statusline install and ui", what)
 }
 
-// resumePrintsOnly says resume's own parsing reads args as --print: a -p after --, or as a
-// launcher's name, is not one.
-func resumePrintsOnly(args []string) bool {
-	o, err := parseResumeArgs(args)
-	return err == nil && o.print
-}
+// errWindowsScreen is the backstop for the asks screens, which the gate refuses on Windows.
+var errWindowsScreen = errors.New("this full-screen view is not supported on Windows yet")
 
-// errWindowsScreen is the backstop for the full screens, which the gate refuses on Windows.
-var errWindowsScreen = errors.New("full-screen views are not supported on Windows yet")
+// hookProgram is aiq's own path as a provider's hook command names it. A provider hands
+// the command to a shell, and on Windows that may be Git Bash, which reads a backslash as
+// an escape, so there the path goes with forward slashes, which cmd, PowerShell and Bash
+// all take, and in quotes when it has a space.
+func hookProgram(self string) string {
+	if goos != "windows" {
+		return self
+	}
+	self = strings.ReplaceAll(self, `\`, "/")
+	if strings.ContainsAny(self, " \t") {
+		return `"` + self + `"`
+	}
+	return self
+}

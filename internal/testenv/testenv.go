@@ -23,8 +23,11 @@ const marker = "AIQTESTENV_ROOT"
 
 // homes are set to directories of their own under the root. None lies inside
 // another, as aiq falls back to the real home for one under its data directory.
+// USERPROFILE is the home on Windows, where os.UserHomeDir does not read HOME:
+// without it, a test that clears AIQ_DATA_DIR or XDG_CONFIG_HOME reaches the
+// runner's own aiq data and config.
 var homes = []string{
-	"HOME", "AIQ_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "QUOTA_HOME",
+	"HOME", "USERPROFILE", "AIQ_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "QUOTA_HOME",
 	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 }
 

@@ -12,6 +12,9 @@ func writeExec(t *testing.T, dir, name, body string) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if goos == "windows" {
+		name += ".cmd" // Windows finds a program by its PATHEXT extension
+	}
 	p := filepath.Join(dir, name)
 	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 		t.Fatal(err)

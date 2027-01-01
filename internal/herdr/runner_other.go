@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package herdr
 
@@ -13,8 +13,8 @@ type Options struct {
 }
 
 func Run(Options) (int, error) {
-	return 1, errors.New("native Herdr supervision requires macOS or Linux")
+	return 1, errors.New("native Herdr supervision requires macOS, Linux or Windows")
 }
 func Reclaim(Record) (bool, error) {
-	return false, errors.New("native Herdr supervision requires macOS or Linux")
+	return false, errors.New("native Herdr supervision requires macOS, Linux or Windows")
 }

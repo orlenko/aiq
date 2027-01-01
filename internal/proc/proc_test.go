@@ -3,6 +3,7 @@ package proc
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -45,6 +46,9 @@ func TestHelperSleep(t *testing.T) {
 }
 
 func TestEnvironReadsAnotherProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Environ refuses on Windows; only long sessions, which Windows does not run yet, use it")
+	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperSleep$")
 	cmd.Env = append(os.Environ(), "AIQ_PROC_HELPER=1", "AIQ_LONG=1", "AIQ_LEASE=42")
 	if err := cmd.Start(); err != nil {
@@ -58,5 +62,33 @@ func TestEnvironReadsAnotherProcess(t *testing.T) {
 	}
 	if env["AIQ_LONG"] != "1" || env["AIQ_LEASE"] != "42" {
 		t.Fatalf("AIQ_LONG=%q AIQ_LEASE=%q", env["AIQ_LONG"], env["AIQ_LEASE"])
+	}
+}
+
+// On Windows a variable's name ignores case, so a credential under another spelling is
+// the same credential to the CLI that reads it: dropping one drops every spelling.
+func TestSanitizeEnvFoldsNamesOnWindows(t *testing.T) {
+	env := []string{"Anthropic_Api_Key=k", "claude_code_oauth_token=t", "Path=C:\\bin", "KEEP=1", "=C:=C:\\x"}
+	defer func(old bool) { envFold = old }(envFold)
+
+	envFold = true
+	got := SanitizeEnv(env, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+	if want := []string{"Path=C:\\bin", "KEEP=1", "=C:=C:\\x"}; !slices.Equal(got, want) {
+		t.Errorf("Windows: got %q, want %q", got, want)
+	}
+	if !EnvNamed("Path=C:\\bin", "PATH") || EnvNamed("PathExt=.EXE", "PATH") || EnvNamed("PATH", "PATH") {
+		t.Error("Windows: EnvNamed does not match a name in any case, and only the whole name")
+	}
+	if got := WithClaudeAccountSwitch([]string{"Claude_Code_Disable_Account_Dialog=0"}); len(got) != 1 {
+		t.Errorf("Windows: an explicit setting in another case was overridden: %q", got)
+	}
+
+	// Elsewhere they are different variables, and the caller's stays.
+	envFold = false
+	if got := SanitizeEnv(env, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"); !slices.Equal(got, env) {
+		t.Errorf("Unix: got %q, want everything kept", got)
+	}
+	if EnvNamed("Path=C:\\bin", "PATH") || !EnvNamed("PATH=/bin", "PATH") {
+		t.Error("Unix: EnvNamed ignored case")
 	}
 }

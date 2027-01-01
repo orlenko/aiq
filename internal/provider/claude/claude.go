@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -73,7 +74,7 @@ func baseEnv(inheritAuthEnv bool) []string {
 // stays.
 func (p *Provider) Env(home string, native bool, inheritAuthEnv bool) []string {
 	env := loginEnv(home, native, inheritAuthEnv)
-	if native || slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, tokenEnvVar+"=") }) {
+	if native || slices.ContainsFunc(env, func(kv string) bool { return proc.EnvNamed(kv, tokenEnvVar) }) {
 		return env
 	}
 	if t, ok, _ := loadToken(home); ok {
@@ -228,7 +229,11 @@ func CopyProjectTrust(srcHome string, srcNative bool, dstHome string, dstNative 
 		return err
 	}
 	var srcProjects map[string]json.RawMessage
-	if json.Unmarshal(srcDoc["projects"], &srcProjects) != nil || srcProjects[workspace] == nil {
+	if json.Unmarshal(srcDoc["projects"], &srcProjects) != nil {
+		return nil
+	}
+	keys := projectKeys(srcProjects, workspace, runtime.GOOS)
+	if len(keys) == 0 {
 		return nil
 	}
 	dstDoc := map[string]json.RawMessage{}
@@ -241,10 +246,17 @@ func CopyProjectTrust(srcHome string, srcNative bool, dstHome string, dstNative 
 	if raw, ok := dstDoc["projects"]; ok {
 		json.Unmarshal(raw, &dstProjects)
 	}
-	if _, exists := dstProjects[workspace]; exists {
-		return nil // keep the destination's own history and settings
+	copied := false
+	for _, k := range keys {
+		if _, exists := dstProjects[k]; exists {
+			continue // keep the destination's own history and settings
+		}
+		dstProjects[k] = srcProjects[k]
+		copied = true
 	}
-	dstProjects[workspace] = srcProjects[workspace]
+	if !copied {
+		return nil
+	}
 	enc, err := json.Marshal(dstProjects)
 	if err != nil {
 		return err
@@ -255,6 +267,28 @@ func CopyProjectTrust(srcHome string, srcNative bool, dstHome string, dstNative 
 		return err
 	}
 	return fsutil.WriteFileAtomic(dst, out)
+}
+
+// projectKeys returns the keys of projects that name workspace. Claude Code keys a project
+// by its path. On Windows it writes that path with forward slashes, and with the drive
+// letter in either case, so there every spelling of the same path counts.
+func projectKeys(projects map[string]json.RawMessage, workspace, goos string) []string {
+	if goos != "windows" {
+		if projects[workspace] == nil {
+			return nil
+		}
+		return []string{workspace}
+	}
+	same := func(p string) string { return strings.ToLower(strings.ReplaceAll(p, `\`, "/")) }
+	want := same(workspace)
+	var keys []string
+	for k, v := range projects {
+		if v != nil && same(k) == want {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // HookSettings renders the --settings JSON that wires aiq's hooks into a

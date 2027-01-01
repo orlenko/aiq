@@ -207,7 +207,7 @@ func openApp() (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pool.Pool{Cfg: cfg, St: st, KeepLeases: goos == "windows"}
+	p := &pool.Pool{Cfg: cfg, St: st}
 	p.Command = func(provider string, args, env []string) *exec.Cmd { return providerCommand(provider, args, env) }
 	return &app{cfg: cfg, st: st, pool: p}, nil
 }
@@ -224,6 +224,20 @@ func (a *app) binary(provider string) (string, error) {
 }
 
 func main() {
+	// On Windows a shim is a copy of aiq.exe named for what it routes; started from the
+	// shim directory, it stands for `aiq run`.
+	if goos == "windows" {
+		if exe, err := os.Executable(); err == nil {
+			args, ok, err := shimArgs(exe, os.Args[1:])
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "aiq:", errorText(err))
+				os.Exit(1)
+			}
+			if ok {
+				os.Args = append([]string{os.Args[0]}, args...)
+			}
+		}
+	}
 	// Navigator admission and failures never consult launchers or their logs.
 	if len(os.Args) > 1 && os.Args[1] == "ui" {
 		if err := cmdUI(os.Args[2:]); err != nil {
@@ -232,7 +246,7 @@ func main() {
 		}
 		return
 	}
-	// On Windows only some commands run yet; the rest stop here, before they read the
+	// On Windows a few commands do not run yet; they stop here, before they read the
 	// config or write anything.
 	if quiet, err := windowsGate(os.Args[1:]); quiet {
 		return
@@ -241,9 +255,9 @@ func main() {
 		os.Exit(1)
 	}
 	if len(os.Args) < 2 {
-		// On a terminal, bare aiq opens the start menu; anywhere else, and on Windows,
-		// it prints the command list as it always has.
-		if goos != "windows" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		// On a terminal, bare aiq opens the start menu; anywhere else it prints the
+		// command list as it always has.
+		if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
 			if err := cmdMenu(); err != nil {
 				fmt.Fprintln(os.Stderr, "aiq:", errorText(err))
 				os.Exit(1)
@@ -260,6 +274,8 @@ func main() {
 		err = cmdLaunch(args)
 	case "__app":
 		err = cmdApp(args)
+	case "__service":
+		err = cmdService(args)
 	case "run":
 		if len(args) == 0 {
 			err = fmt.Errorf("usage: aiq run <provider> [flags] -- [args]")

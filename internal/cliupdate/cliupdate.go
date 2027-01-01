@@ -411,8 +411,8 @@ func (in Install) npm() string { return filepath.Join(in.Prefix, "bin", "npm") }
 func (in Install) env() []string {
 	env := os.Environ()
 	for i, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
-			env[i] = "PATH=" + filepath.Join(in.Prefix, "bin") + string(os.PathListSeparator) + strings.TrimPrefix(kv, "PATH=")
+		if proc.EnvNamed(kv, "PATH") { // Windows spells it Path
+			env[i] = kv[:5] + filepath.Join(in.Prefix, "bin") + string(os.PathListSeparator) + kv[5:]
 			return env
 		}
 	}

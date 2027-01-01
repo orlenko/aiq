@@ -553,7 +553,7 @@ func cmdRun(provider string, args []string) error {
 				env = append(env, "AIQ_TERMINAL_PID="+strconv.Itoa(os.Getpid()))
 			}
 
-			self, _ := os.Executable()
+			self, _ := selfExe()
 			prepareLong(provider, workspace)
 			// The account is otherwise invisible from inside the session, and
 			// a takeover changes it; the window name shows it in tmux's bar.
@@ -562,7 +562,7 @@ func cmdRun(provider string, args []string) error {
 			} else if pane := os.Getenv("TMUX_PANE"); pane != "" {
 				tmux.NameWindow(pane, tmux.SafeName(acc.ID))
 			}
-			args, err := longArgs(provider, self, f)
+			args, err := longArgs(provider, hookProgram(self), f)
 			if err != nil {
 				return err
 			}

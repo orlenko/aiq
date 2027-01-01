@@ -336,6 +336,9 @@ type longTarget struct {
 func (a *app) longExistingTmux(ws string, release func()) (t longTarget, attached bool, err error) {
 	t.release = release
 	if !tmux.Available() {
+		if goos == "windows" {
+			return t, false, errors.New("long sessions on Windows run in a Herdr terminal: open one and run this there, or use hc run --cwd <workspace> -- aiq long <provider>")
+		}
 		return t, false, fmt.Errorf("tmux is required for long sessions (not found on PATH)")
 	}
 	t.name = longrun.SessionName(a.cfg.Long.TmuxPrefix, ws)

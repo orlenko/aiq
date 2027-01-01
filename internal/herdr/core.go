@@ -4,17 +4,14 @@ package herdr
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -50,7 +47,7 @@ type rpcError struct {
 
 // exchange never starts a core and never includes request contents in errors.
 func exchange(socket, method string, params any, result any, timeout time.Duration) error {
-	c, err := net.DialTimeout("unix", socket, timeout)
+	c, err := dial(socket, timeout)
 	if err != nil {
 		return fmt.Errorf("Herdr %s: endpoint unavailable", method)
 	}
@@ -165,25 +162,10 @@ func CurrentCore() (Core, error) {
 			return c, errors.New("Herdr has not reported this terminal's process; try again")
 		}
 	}
-	ours, err := processTTY(os.Getpid())
-	if err != nil {
+	if err := directTerminal(c.PID); err != nil {
 		return c, err
 	}
-	theirs, err := processTTY(c.PID)
-	if err != nil || ours == "" || ours == "??" || ours == "?" || ours != theirs {
-		return c, errors.New("this TTY is not the direct Herdr terminal; nested multiplexers are unsupported")
-	}
 	return c, nil
-}
-
-func processTTY(pid int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return "", errors.New("cannot verify Herdr terminal ownership")
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 func (c Core) call(method string, params any, result any) error {

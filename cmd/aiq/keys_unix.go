@@ -89,3 +89,7 @@ func watchResize() (resized <-chan os.Signal, stop func()) {
 	signal.Notify(winch, syscall.SIGWINCH)
 	return winch, func() { signal.Stop(winch) }
 }
+
+// screenOutput is for Windows, whose console may need telling to read escape sequences. A
+// Unix terminal reads them as it is.
+func screenOutput(out *os.File) (restore func()) { return func() {} }

@@ -90,6 +90,9 @@ func Sync(s Spec) (Report, error) {
 	if _, err := os.Stat(s.Real); err != nil {
 		return rep, fmt.Errorf("real home %s: %w", s.Real, err)
 	}
+	if err := checkSymlinks(s.Overlay); err != nil {
+		return rep, err
+	}
 	unlock, err := lock(s)
 	if err != nil {
 		return rep, err

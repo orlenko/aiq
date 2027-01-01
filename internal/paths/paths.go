@@ -10,7 +10,10 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"github.com/orlenko/aiq/internal/fsutil"
 )
 
 func home() string {
@@ -49,14 +52,30 @@ func LogDir() string   { return filepath.Join(DataDir(), "log") }
 func ShimsDir() string { return filepath.Join(DataDir(), "shims") }
 
 // ShimPath is where the shim for a command name lives.
-func ShimPath(name string) string { return filepath.Join(ShimsDir(), name) }
-func ClaudeHomesDir() string      { return filepath.Join(DataDir(), "claude") }
-func CodexHomesDir() string       { return filepath.Join(DataDir(), "codex") }
-func AgyHomesDir() string         { return filepath.Join(DataDir(), "agy") }
-func CopilotHomesDir() string     { return filepath.Join(DataDir(), "copilot") }
+func ShimPath(name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe" // a Windows shim is a copy of aiq.exe; see cmd/aiq/shim.go
+	}
+	return filepath.Join(ShimsDir(), name)
+}
+func ClaudeHomesDir() string  { return filepath.Join(DataDir(), "claude") }
+func CodexHomesDir() string   { return filepath.Join(DataDir(), "codex") }
+func AgyHomesDir() string     { return filepath.Join(DataDir(), "agy") }
+func CopilotHomesDir() string { return filepath.Join(DataDir(), "copilot") }
 
-// EnsureDirs creates every directory aiq needs, mode 0700.
+// EnsureDirs creates every directory aiq needs, private to the user: mode 0700, and on
+// Windows an owner-only access list.
 func EnsureDirs() error {
+	// On Windows the 0700 below does nothing; an access list keeps aiq's folders, and the
+	// account logins in them, to this user, and the folders below inherit it. It goes only
+	// on a folder that is aiq's own: one this call creates, or one named aiq. A data or
+	// config path set to a shared folder is not taken over.
+	private := map[string]bool{}
+	for _, d := range []string{DataDir(), filepath.Dir(ConfigFile())} {
+		if _, err := os.Stat(d); os.IsNotExist(err) || strings.EqualFold(filepath.Base(d), "aiq") {
+			private[d] = true
+		}
+	}
 	dirs := []string{
 		DataDir(), LocksDir(), LogDir(), ShimsDir(), ClaudeHomesDir(), CodexHomesDir(), AgyHomesDir(), CopilotHomesDir(),
 		filepath.Dir(ConfigFile()),
@@ -64,6 +83,11 @@ func EnsureDirs() error {
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("create %s: %w", d, err)
+		}
+	}
+	for d := range private {
+		if err := fsutil.RestrictToOwner(d); err != nil {
+			return err
 		}
 	}
 	return nil

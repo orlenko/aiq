@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 )
 
 // A Service is one aiq user service: a launchd agent on macOS, a systemd --user unit on
-// Linux. It runs the aiq binary with Args, restarts it when it exits, and starts at login.
+// Linux, a Task Scheduler task on Windows (see service_task.go). It runs the aiq binary with Args, restarts it when it exits, and starts at login.
 type Service struct {
 	Label       string   // the launchd label
 	Unit        string   // the systemd unit file name
@@ -43,7 +44,8 @@ func (s Service) systemdUnit() string {
 	return filepath.Join(home, ".config", "systemd", "user", s.Unit)
 }
 
-// LogPath is where the service's output goes on macOS. On Linux it goes to the journal.
+// LogPath is where the service's output goes on macOS and Windows. On Linux it goes to
+// the journal.
 func (s Service) LogPath() string { return filepath.Join(paths.LogDir(), s.LogName) }
 
 // carried lists the Env variables that are set, as NAME=value. They all name paths, and a
@@ -90,9 +92,6 @@ func (s Service) launchdIn(domain string) string {
 // errUnsupportedOS is what the service functions return on a system with neither
 // launchd nor systemd.
 func errUnsupportedOS() error {
-	if runtime.GOOS == "windows" {
-		return errors.New("user services are not supported on Windows yet")
-	}
 	return fmt.Errorf("unsupported OS %s", runtime.GOOS)
 }
 
@@ -149,6 +148,8 @@ func (s Service) Active() (bool, error) {
 			return false, nil
 		}
 		return false, manageErr("systemctl", args, out, err)
+	case "windows":
+		return s.taskPID() != 0, nil
 	}
 	return false, nil
 }
@@ -198,7 +199,8 @@ func mergePATH(first, extra string) string {
 // Markers fence the value off from whatever the rc files print.
 func loginShellPATH() string {
 	sh := os.Getenv("SHELL")
-	if sh == "" {
+	// On Windows a $SHELL is Git Bash or similar, whose PATH is not one Windows reads.
+	if sh == "" || runtime.GOOS == "windows" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -242,6 +244,8 @@ func (s Service) Install(aiqPath string) (string, error) {
 		return s.installLaunchd(aiqPath)
 	case "linux":
 		return s.installSystemd(aiqPath)
+	case "windows":
+		return s.installTask(aiqPath)
 	}
 	return "", errUnsupportedOS()
 }
@@ -299,6 +303,8 @@ func (s Service) Uninstall() (string, error) {
 		}
 		manage("systemctl", "--user", "daemon-reload")
 		return unit, nil
+	case "windows":
+		return s.uninstallTask()
 	}
 	return "", errUnsupportedOS()
 }
@@ -422,6 +428,8 @@ func (s Service) Restart() (Restarted, error) {
 			return DownAfterRestart, nil
 		}
 		return Running, nil
+	case "windows":
+		return s.restartTask()
 	}
 	return NotRunning, errUnsupportedOS()
 }
@@ -440,6 +448,9 @@ func (s Service) Runs(aiqPath string) (bool, error) {
 	switch runtime.GOOS {
 	case "darwin":
 		return strings.Contains(string(b), "<string>"+xmlEscape(aiqPath)+"</string>"), nil
+	case "windows":
+		def, err := s.taskXML(aiqPath)
+		return err == nil && bytes.Equal(b, utf16File(def)), nil
 	default:
 		return strings.Contains(string(b), "\nExecStart="+systemdWord(aiqPath, true)+" "), nil
 	}
@@ -452,6 +463,8 @@ func (s Service) Installed() (path string, ok bool) {
 		path = s.launchdPlist()
 	case "linux":
 		path = s.systemdUnit()
+	case "windows":
+		path = s.taskXMLPath()
 	default:
 		return "", false
 	}

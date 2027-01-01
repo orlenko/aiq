@@ -68,11 +68,31 @@ func Alive(pid int) bool {
 	return alive(pid)
 }
 
-// SanitizeEnv returns environ without the named variables.
+// envFold says whether environment names ignore case, as they do on Windows: there
+// Anthropic_Api_Key and ANTHROPIC_API_KEY are one variable, and a child reads either.
+var envFold = runtime.GOOS == "windows"
+
+func envKey(name string) string {
+	if envFold {
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
+// EnvNamed reports whether the entry kv ("name=value") sets the variable name.
+func EnvNamed(kv, name string) bool {
+	if len(kv) <= len(name) || kv[len(name)] != '=' {
+		return false
+	}
+	return envKey(kv[:len(name)]) == envKey(name)
+}
+
+// SanitizeEnv returns environ without the named variables, in whatever case the
+// platform would read them.
 func SanitizeEnv(environ []string, drop ...string) []string {
 	blocked := map[string]bool{}
 	for _, d := range drop {
-		blocked[d] = true
+		blocked[envKey(d)] = true
 	}
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
@@ -83,7 +103,7 @@ func SanitizeEnv(environ []string, drop ...string) []string {
 				break
 			}
 		}
-		if !blocked[name] {
+		if !blocked[envKey(name)] {
 			out = append(out, kv)
 		}
 	}

@@ -78,6 +78,12 @@ func inheritedChain(provider string) (chain, bool) {
 	if c.pid == os.Getpid() {
 		return c, true
 	}
+	if goos == "windows" {
+		if wrapperReentry(c.pid) {
+			return c, true
+		}
+		return chain{}, false
+	}
 	if c.pid == os.Getppid() && parentIsShell() {
 		return c, true
 	}
@@ -146,8 +152,8 @@ func launcherEnv(env []string, l config.Launcher) []string {
 func withoutShims(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
-			kv = "PATH=" + binpath.WithoutDir(strings.TrimPrefix(kv, "PATH="), paths.ShimsDir())
+		if proc.EnvNamed(kv, "PATH") { // Windows spells it Path
+			kv = kv[:5] + binpath.WithoutDir(kv[5:], paths.ShimsDir())
 		}
 		out = append(out, kv)
 	}
@@ -245,8 +251,11 @@ func providerCommand(provider string, args []string, env []string) *exec.Cmd {
 }
 
 func providerCommandContext(ctx context.Context, provider string, args []string, env []string) *exec.Cmd {
-	self, _ := os.Executable()
+	self, err := selfExe()
 	cmd := exec.CommandContext(ctx, self, append([]string{"__launch", provider, "--"}, args...)...)
+	if err != nil {
+		cmd.Err = err // Start reports it
+	}
 	cmd.Env = proc.SanitizeEnv(env, chainVar, binaryVar, launcherVar)
 	return cmd
 }

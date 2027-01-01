@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,14 +26,10 @@ const launcherShimScript = `#!/bin/sh
 exec %[2]q run %[3]s --launcher %[1]s -- "$@"
 `
 
-// errShimsOnWindows stops a shim install on Windows, where neither shell
-// would run the /bin/sh scripts above.
-var errShimsOnWindows = errors.New("provider and launcher shims are not supported on Windows yet")
-
 // writeLauncherShim writes the shim for a launcher name and returns its path.
 func writeLauncherShim(name, provider string) (string, error) {
 	if goos == "windows" {
-		return "", errShimsOnWindows
+		return writeExeShim(name)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -113,9 +108,6 @@ func cmdShim(args []string) error {
 		fmt.Println(dir)
 		return nil
 	case "install":
-		if goos == "windows" {
-			return errShimsOnWindows
-		}
 		selected, hasFlag, err := parseShimInstallArgs(args[1:])
 		if err != nil {
 			return err
@@ -124,9 +116,12 @@ func cmdShim(args []string) error {
 		if err != nil {
 			return err
 		}
-		for _, name := range config.Providers {
-			if err := checkProviderShim(filepath.Join(dir, name), name); err != nil {
-				return err
+		// A Windows shim is a copy of aiq.exe, which has no marker line to read.
+		if goos != "windows" {
+			for _, name := range config.Providers {
+				if err := checkProviderShim(filepath.Join(dir, name), name); err != nil {
+					return err
+				}
 			}
 		}
 		if hasFlag {
@@ -140,6 +135,9 @@ func cmdShim(args []string) error {
 			if err := config.Save(cfg); err != nil {
 				return err
 			}
+		}
+		if goos == "windows" {
+			return installExeShims(cfg)
 		}
 		self, err := os.Executable()
 		if err != nil {
@@ -181,8 +179,9 @@ func cmdShim(args []string) error {
 		return nil
 	case "uninstall":
 		for _, name := range config.Providers {
-			os.Remove(filepath.Join(dir, name))
+			os.Remove(paths.ShimPath(name))
 		}
+		os.Remove(filepath.Join(dir, shimOwnerFile)) // Windows: the aiq.exe the shims named
 		fmt.Printf("shims removed from %s (drop the PATH line from your shell rc)\n", dir)
 		return nil
 	}

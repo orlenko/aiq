@@ -3,7 +3,6 @@ package overlay
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -247,9 +246,7 @@ func TestSyncGivesUpWhenTheLockIsHeld(t *testing.T) {
 	defer held()
 
 	// Second holder: same spec, lock already taken.
-	f, err := os.OpenFile(filepath.Join(locks,
-		strings.ReplaceAll(strings.Trim(over, string(filepath.Separator)), string(filepath.Separator), "_")+".sync.lock"),
-		os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Join(locks, syncLockName(over)), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

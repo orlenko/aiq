@@ -92,6 +92,9 @@ func TestServiceCarriesItsVariables(t *testing.T) {
 // Runs tells whether the installed definition starts a given binary, and not one whose
 // path only begins the same way. A definition it cannot read is an error, not a mismatch.
 func TestServiceRunsItsBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd definitions; service_task_windows_test.go covers Windows")
+	}
 	t.Setenv("HOME", t.TempDir())
 	s := Service{Label: "dev.aiq.test", Unit: "aiq-test.service", Description: "test", Args: []string{"asks", "watch"}, LogName: "test.log"}
 	if runs, err := s.Runs("/x/aiq"); runs || err != nil {
@@ -236,6 +239,9 @@ func (f *fakeManager) called(sub string) bool {
 // A stop that fails keeps the definition, so the service can still be found and stopped,
 // and says so; a service that is not running is removed without a stop.
 func TestServiceUninstallKeepsADefinitionItCouldNotStop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd definitions; service_task_windows_test.go covers Windows")
+	}
 	t.Setenv("HOME", t.TempDir())
 	s := Service{Label: "dev.aiq.test", Unit: "aiq-test.service", Description: "test", Args: []string{"asks", "watch"}, LogName: "test.log"}
 	path := writeTestDefinition(t, s, "/x/aiq")

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 )
 
 const (
@@ -19,7 +18,7 @@ const (
 // an empty value. Mark only our own addition so nested launches can undo it.
 func WithClaudeAccountSwitch(env []string) []string {
 	for _, kv := range env {
-		if strings.HasPrefix(kv, claudeDialog+"=") {
+		if EnvNamed(kv, claudeDialog) {
 			return env
 		}
 	}

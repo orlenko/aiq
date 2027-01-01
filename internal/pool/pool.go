@@ -33,9 +33,8 @@ type Pool struct {
 	// Command builds a child process for a provider's real binary (set by
 	// the command layer, which owns binary resolution).
 	Command func(provider string, args, env []string) *exec.Cmd
-	// KeepLeases makes View and Candidates read the lease table without pruning it. On
-	// Windows aiq only reads for now, and its process checks cannot judge leases written
-	// elsewhere.
+	// KeepLeases makes View and Candidates read the lease table without pruning it, for
+	// a caller that must not write to it.
 	KeepLeases bool
 }
 

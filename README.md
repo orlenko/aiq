@@ -1368,6 +1368,51 @@ aiq shim install                 # then add the printed PATH line to your shell 
 aiq daemon install               # launchd (macOS) or systemd --user (Linux)
 ```
 
+### Windows
+
+aiq runs natively on Windows 10 and 11 for routed launches, accounts, polls,
+status, the daemon, the start menu, the resume browser and long sessions. The
+asks screens, the status-line install and `aiq ui` are not there yet; they say
+so when asked.
+
+A long session on Windows runs in a Herdr terminal (`hc` 0.1.23 was tested),
+as Windows has no tmux: run `aiq long <provider>` in one, or start one with
+`hc run --cwd <workspace> -- aiq long <provider>`. Three things differ from
+macOS and Linux:
+
+- The agent runs in a job object, which ends every process in it when the
+  session's runner goes, so an agent never outlives its runner.
+- Windows has no stop a console program can answer, so a takeover or
+  `aiq long stop` ends the agent at once and the runner puts the console back.
+  Both come at a turn's end, when the provider has written its transcript.
+- A provider's hook command names `aiq.exe` with forward slashes, which cmd,
+  PowerShell and Git Bash all read.
+
+Account homes are made of symbolic links, which Windows lets an ordinary user
+create only with Developer Mode on (Settings > System > For developers). Then,
+with Git and Go installed, from PowerShell:
+
+```powershell
+git clone https://github.com/orlenko/aiq.git
+cd aiq
+.\install-or-update.ps1        # -NoPull builds the working tree, -NoDaemon skips the task
+```
+
+The script builds `~\.local\bin\aiq.exe`, writes the shims, puts the shim
+directory and `~\.local\bin` first on your user `PATH` (open a new terminal
+afterwards), and installs the daemon as a Task Scheduler task in this user's
+`\aiq\` folder that starts at logon. A shim on Windows is a copy of `aiq.exe`
+named for what it routes (`claude.exe`, `codex.exe`, a launcher's name). aiq
+starts the CLI as its child, inside a job object that ends whatever the CLI
+left running when aiq exits. aiq's data and config folders get an access list
+that admits only you and the system account.
+
+A CLI that npm installed is a batch file (`codex.cmd`), which Windows runs
+through `cmd.exe`. aiq quotes each argument so that `cmd.exe` passes it on
+unchanged, as node, Python and Rust programs read it. One thing cannot pass:
+an argument with a line break, which aiq refuses with a message. Put such a
+prompt on one line or give it on standard input.
+
 After either installation method, add your first accounts:
 
 ```bash

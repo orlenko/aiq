@@ -144,8 +144,10 @@ func cmdDoctor(args []string) error {
 func (a *app) checkProviderShims(r *doctorReport, shimsFix *doctorFix) {
 	shimDir := paths.ShimsDir()
 	onPath := false
+	// Windows compares paths without case.
+	samePath := func(a, b string) bool { return a == b || goos == "windows" && strings.EqualFold(a, b) }
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if d == shimDir {
+		if samePath(filepath.Clean(d), shimDir) {
 			onPath = true
 			break
 		}
@@ -160,10 +162,18 @@ func (a *app) checkProviderShims(r *doctorReport, shimsFix *doctorFix) {
 			"Open a new terminal so the change takes effect.",
 		},
 	}
+	if goos == "windows" {
+		pathLine = shimDir + " first on the user PATH"
+		pathFix.steps = []string{
+			"Run install-or-update.ps1 from your aiq checkout, which puts it first on your user PATH, or in PowerShell:\n\n       " +
+				fmt.Sprintf("[Environment]::SetEnvironmentVariable('Path', '%s;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')\n", shimDir),
+			"Open a new terminal so the change takes effect.",
+		}
+	}
 	enabledShims := a.cfg.ShimProviders()
 	for _, name := range config.Providers {
 		if !a.cfg.ShimEnabled(name) {
-			if _, err := os.Lstat(filepath.Join(shimDir, name)); !os.IsNotExist(err) {
+			if _, err := os.Lstat(paths.ShimPath(name)); !os.IsNotExist(err) {
 				r.check(false, shimsFix, "disabled %s shim still present or inaccessible", name)
 			}
 		}
@@ -171,7 +181,7 @@ func (a *app) checkProviderShims(r *doctorReport, shimsFix *doctorFix) {
 	if len(enabledShims) > 0 {
 		var missing []string
 		for _, p := range enabledShims {
-			if _, err := exec.LookPath(filepath.Join(shimDir, p)); err != nil {
+			if _, err := exec.LookPath(paths.ShimPath(p)); err != nil {
 				missing = append(missing, p)
 			}
 		}
@@ -183,7 +193,7 @@ func (a *app) checkProviderShims(r *doctorReport, shimsFix *doctorFix) {
 		r.check(onPath, pathFix, "shim dir on PATH (%s)", pathLine)
 		for _, p := range enabledShims {
 			which, err := exec.LookPath(p)
-			r.check(err == nil && filepath.Clean(which) == filepath.Join(shimDir, p), pathFix, "`%s` on PATH resolves to %s", p, orErr(which, err))
+			r.check(err == nil && samePath(filepath.Clean(which), paths.ShimPath(p)), pathFix, "`%s` on PATH resolves to %s", p, orErr(which, err))
 		}
 	} else {
 		r.check(true, nil, "provider shims disabled in %s", paths.ConfigFile())
@@ -236,8 +246,9 @@ func (a *app) doctorChecks() *doctorReport {
 
 	a.checkProviderShims(r, shimsFix)
 
+	// The status line runs under sh, so aiq does not install it on Windows yet.
 	_, installed, _ := claude.InstalledStatusline(paths.RealClaudeHome())
-	r.check(installed, &doctorFix{
+	r.check(installed || goos == "windows", &doctorFix{
 		key:     "statusline:claude",
 		title:   "Install the Claude statusline multiplexer",
 		command: "aiq statusline install",

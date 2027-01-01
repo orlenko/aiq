@@ -12,11 +12,16 @@
 package binpath
 
 import (
+	"debug/buildinfo"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
+
+// goos is the system aiq runs on; tests set it.
+var goos = runtime.GOOS
 
 // Resolve returns the preferred executable for name. configured (from the
 // config file) is used unless it is excluded; otherwise PATH is walked from
@@ -58,9 +63,8 @@ func Resolve(name, configured, skipDir string, exclude []string) (string, error)
 		if skipReal != "" && dirReal == skipReal {
 			continue
 		}
-		cand := filepath.Join(dir, name)
-		info, err := os.Stat(cand)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		cand, ok := executableIn(dir, name)
+		if !ok {
 			continue
 		}
 		candReal := canon(cand)
@@ -97,6 +101,53 @@ func WithoutDir(pathValue, dir string) string {
 	return strings.Join(keep, string(filepath.ListSeparator))
 }
 
+// executableIn returns the program name names in dir. On Unix that is the file of
+// that name with an execute bit. Windows has no execute bit: a program is a file whose
+// extension is listed in PATHEXT, so a bare name is tried with each of them in order,
+// as the command interpreter does.
+func executableIn(dir, name string) (string, bool) {
+	if goos != "windows" {
+		cand := filepath.Join(dir, name)
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			return "", false
+		}
+		return cand, true
+	}
+	for _, ext := range pathExts(name) {
+		cand := filepath.Join(dir, name+ext)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
+// pathExts lists the extensions to try after name on Windows: PATHEXT's, or none when
+// name already ends in one of them.
+func pathExts(name string) []string {
+	v := os.Getenv("PATHEXT")
+	if v == "" {
+		v = ".COM;.EXE;.BAT;.CMD"
+	}
+	var exts []string
+	for _, e := range strings.Split(strings.ToLower(v), ";") {
+		if e == "" {
+			continue
+		}
+		if !strings.HasPrefix(e, ".") {
+			e = "." + e
+		}
+		if strings.HasSuffix(strings.ToLower(name), e) {
+			return []string{""}
+		}
+		exts = append(exts, e)
+	}
+	return exts
+}
+
+// canon is p as aiq compares paths: links resolved and absolute, and on Windows, whose
+// file names ignore case, lower-cased.
 func canon(p string) string {
 	if p == "" {
 		return ""
@@ -106,13 +157,22 @@ func canon(p string) string {
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		return p
+		abs = p
+	}
+	if goos == "windows" {
+		abs = strings.ToLower(abs)
 	}
 	return abs
 }
 
-// isShim detects a script that execs aiq (our own shim, or a copy of it).
+// isShim detects a script that execs aiq (our own shim, or a copy of it). On Windows
+// a shim is a copy of the aiq executable (see cmd/aiq/shim.go), told apart by the
+// module path Go records in every binary it builds.
 func isShim(path string) bool {
+	if goos == "windows" && strings.EqualFold(filepath.Ext(path), ".exe") {
+		info, err := buildinfo.ReadFile(path)
+		return err == nil && info.Main.Path == aiqModule
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return false
@@ -126,6 +186,9 @@ func isShim(path string) bool {
 	}
 	return strings.Contains(head, "aiq run ") || strings.Contains(head, "AIQ_SHIM")
 }
+
+// aiqModule is aiq's Go module path, which every aiq binary records.
+const aiqModule = "github.com/orlenko/aiq"
 
 // WithDirFirst returns a PATH value that begins with dir, dropping any other
 // occurrence of it. Resolve only considers entries after the shim directory,

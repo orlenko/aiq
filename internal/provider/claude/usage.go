@@ -129,6 +129,10 @@ func openBrowser(u string) {
 	switch runtime.GOOS {
 	case "darwin":
 		cmd = exec.Command("open", u)
+	case "windows":
+		// The URL handler, not cmd /c start: cmd would read the URL's & as a command
+		// separator.
+		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", u)
 	default:
 		if _, err := exec.LookPath("xdg-open"); err != nil {
 			return
