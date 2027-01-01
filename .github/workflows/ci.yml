@@ -46,6 +46,41 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 -m unittest discover -v -s tests
 
+  # What runs on Windows. The other packages have tests that assume Unix paths,
+  # permissions and symlinks.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - name: vet
+        run: go vet ./...
+      - name: test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          status=0
+          go test -count=1 ./internal/proc ./internal/binpath ./internal/filelock ./internal/overlay ./internal/fsutil || status=1
+          go test -count=1 ./internal/daemon -run 'TestWinQuote|TestTask|TestStopTask' || status=1
+          go test -count=1 ./cmd/aiq -run 'Windows|Shim|Gate|HookProgram|KeyChars|EncodeUnits|EscapeUnfinished' || status=1
+          go test -count=1 ./internal/herdr -run 'NamedPipe|DialMissing|DirectTerminal|ChildEnvDrops' || status=1
+          go test -count=1 ./internal/provider/claude -run 'ProjectKeys' || status=1
+          exit $status
+      # Windows PowerShell 5.1, which every Windows has. The task needs a logged-on user.
+      - name: installer
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          .\install-or-update.ps1 -NoPull -NoDaemon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $shims = (& "$HOME\.local\bin\aiq.exe" shim path).Trim()
+          if (-not (Test-Path "$shims\claude.exe")) { throw "no claude.exe in $shims" }
+          $first = ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')[0]
+          if ($first -ne $shims) { throw "the user PATH begins with $first" }
+
   # The tests that need a real Herdr core. A job of its own, so that a failed
   # download does not hide the other results.
   herdr:
